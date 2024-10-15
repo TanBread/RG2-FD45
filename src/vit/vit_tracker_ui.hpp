@@ -82,7 +82,6 @@ namespace basalt::vit_implementation {
 using namespace Eigen;
 using pangolin::Var;
 using pangolin::View;
-using std::array;
 using std::cout;
 using std::make_shared;
 using std::shared_ptr;
