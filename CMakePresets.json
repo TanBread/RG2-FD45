@@ -68,6 +68,29 @@
       }
     },
     {
+      "name": "rpi4",
+      "description": "Raspiberry PI 4 release build",
+      "inherits": "release",
+      "environment": {
+        "PATH": "${sourceDir}/x-tools/aarch64-rpi3-linux-gnu/bin:$penv{PATH}"
+      },
+      "cacheVariables": {
+        "CMAKE_SYSROOT": "${sourceDir}/cmake_modules/bookworm-arm64-sysroot",
+        "CMAKE_TOOLCHAIN_FILE": "${sourceDir}/cmake_modules/RaspberryToolchain.cmake",
+        "CXX_MARCH": "armv8-a+crc",
+        "CXX_MCPU": "cortex-a72"
+      }
+    },
+    {
+      "name": "rpi5",
+      "description": "Raspiberry PI 5 release build",
+      "inherits": "rpi4",
+      "cacheVariables": {
+        "CXX_MARCH": "armv8.2-a+crc+dotprod+fp16+rcpc",
+        "CXX_MCPU": "cortex-a76"
+      }
+    },
+    {
       "name": "full",
       "description": "Release build with extra binaries, debug symbols, tests and double precision pipeline",
       "generator": "Ninja",

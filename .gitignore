@@ -13,3 +13,5 @@ CMakeUserPresets.json
 clangd
 datasets
 .ci/cieval.yaml
+x-tools
+cmake_modules/bookworm-arm64-sysroot
