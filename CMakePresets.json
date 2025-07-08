@@ -91,6 +91,20 @@
       }
     },
     {
+      "name": "radxa",
+      "description": "Radxa Zero 3W release build",
+      "inherits": "release",
+      "environment": {
+        "PATH": "${sourceDir}/x-tools/aarch64-rpi3-linux-gnu/bin:$penv{PATH}"
+      },
+      "cacheVariables": {
+        "CMAKE_SYSROOT": "${sourceDir}/cmake_modules/jammy-arm64-sysroot",
+        "CMAKE_TOOLCHAIN_FILE": "${sourceDir}/cmake_modules/RadxaToolchain.cmake",
+        "CXX_MARCH": "armv8.2-a",
+        "CXX_MCPU": "cortex-a55"
+      }
+    },
+    {
       "name": "full",
       "description": "Release build with extra binaries, debug symbols, tests and double precision pipeline",
       "generator": "Ninja",
