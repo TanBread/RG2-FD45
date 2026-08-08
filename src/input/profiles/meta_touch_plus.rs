@@ -89,6 +89,7 @@ impl InteractionProfile for MetaTouchPlus {
                 c.into::<Right<B, Click>, _>(),
             ]
             .concat(),
+            system_recenter: c.into::<Left<Menu, Click>, _>(),
             a: [
                 c.into::<Left<X, Click>, _>(),
                 c.into::<Right<A, Click>, _>(),

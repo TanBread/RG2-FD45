@@ -67,6 +67,7 @@ impl InteractionProfile for SimpleController {
             trigger: c.leftright::<Select, Click, _, _>(),
             trigger_click: c.leftright::<Select, Click, _, _>(),
             app_menu: c.leftright::<Menu, Click, _, _>(),
+            system_recenter: c.leftright::<Menu, Click, _, _>(),
             a: vec![],
             squeeze: c.leftright::<Menu, Click, _, _>(),
             squeeze_click: c.leftright::<Menu, Click, _, _>(),

@@ -95,6 +95,10 @@ impl InteractionProfile for Knuckles {
                 grip_pose: c.pose(),
             },
             app_menu: c.leftright::<B, Click, _, _>(),
+            // Real Index controllers reserve their system button for the runtime -- no
+            // legal path exists for it here (see LegalPaths above), so the global recenter
+            // hold just isn't available on this profile.
+            system_recenter: vec![],
             a: c.leftright::<A, Click, _, _>(),
             trigger: c.leftright::<Trigger, Value, _, _>(),
             trigger_click: c.leftright::<Trigger, Click, _, _>(),

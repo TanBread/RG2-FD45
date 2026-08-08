@@ -89,6 +89,7 @@ impl InteractionProfile for ViveFocus3 {
                 c.into::<super::Right<B, Click>, _>(),
             ]
             .concat(),
+            system_recenter: c.into::<super::Left<Menu, Click>, _>(),
             a: [
                 c.into::<super::Left<X, Click>, _>(),
                 c.into::<super::Right<A, Click>, _>(),

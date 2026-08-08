@@ -37,6 +37,7 @@ use std::path::PathBuf;
 use std::sync::atomic::AtomicBool;
 use std::sync::atomic::Ordering;
 use std::sync::{Arc, Mutex, OnceLock, RwLock, RwLockReadGuard};
+use std::time::Instant;
 
 new_key_type! {
     struct InputSourceKey;
@@ -62,6 +63,13 @@ pub struct Input<C: openxr_data::Compositor> {
     subaction_paths: SubactionPaths,
     events: Mutex<VecDeque<InputEvent>>,
     loading_actions: AtomicBool,
+    // No dashboard/vrmonitor exists in this reimplementation to provide SteamVR's usual
+    // "hold the menu button to recenter" shortcut, so games without their own in-game
+    // recenter option have no way to fix play-space drift. This adds that shortcut back
+    // globally, reusing the app_menu action every profile already binds real hardware to
+    // (see input/legacy.rs::check_system_recenter_hold).
+    system_recenter_hold: Mutex<Option<Instant>>,
+    system_recenter_fired: AtomicBool,
 }
 
 struct InputEvent {
@@ -135,6 +143,8 @@ impl<C: openxr_data::Compositor> Input<C> {
             subaction_paths,
             events: Mutex::default(),
             loading_actions: false.into(),
+            system_recenter_hold: Mutex::new(None),
+            system_recenter_fired: false.into(),
         }
     }
 
@@ -1489,6 +1499,7 @@ impl<C: openxr_data::Compositor> Input<C> {
             }
             return;
         }
+        drop(devices);
 
         match input_data.get_legacy_actions() {
             Some(actions) => {
@@ -1500,6 +1511,8 @@ impl<C: openxr_data::Compositor> Input<C> {
                     .unwrap();
 
                 self.legacy_state.on_action_sync();
+                drop(data);
+                self.check_system_recenter_hold();
             }
             None => {
                 if self.loading_actions.load(Ordering::Relaxed) {

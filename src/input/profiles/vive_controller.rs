@@ -84,6 +84,7 @@ impl InteractionProfile for ViveWands {
 
             trigger_click: c.leftright::<Trigger, Click, _, _>(),
             app_menu: c.leftright::<Menu, Click, _, _>(),
+            system_recenter: c.leftright::<Menu, Click, _, _>(),
             a: vec![],
             squeeze: c.leftright::<Squeeze, Click, _, _>(),
             squeeze_click: c.leftright::<Squeeze, Click, _, _>(),

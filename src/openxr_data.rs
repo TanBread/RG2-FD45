@@ -274,14 +274,25 @@ impl<C: Compositor> OpenXrData<C> {
             ..
         } = &mut **guard;
 
-        let reset_space = |ref_space, adjusted_space: &mut xr::Space, ty| {
+        let reset_space = |ref_space, adjusted_space: &mut xr::Space, ty, preserve_height: bool| {
             let xr::Posef {
-                position,
+                mut position,
                 orientation,
             } = view_space
                 .locate(ref_space, self.display_time.get())
                 .unwrap()
                 .pose;
+
+            // Standing/room-scale floor height is a fixed, separately-calibrated value --
+            // recentering should only fix horizontal position and facing direction, the
+            // same way real SteamVR's room-scale recenter leaves floor height alone. Zeroing
+            // the Y offset here means the adjusted space sits at the same height as the
+            // unadjusted stage origin, so the head's reported height stays whatever it
+            // already was (real height above floor) instead of snapping to "wherever the
+            // head happened to be" at the moment of recentering.
+            if preserve_height {
+                position.y = 0.0;
+            }
 
             // Only set the rotation around the y axis
             let (twist, _) = swing_twist_decomposition(
@@ -317,11 +328,13 @@ impl<C: Compositor> OpenXrData<C> {
                 stage_space_reference,
                 stage_space_adjusted,
                 xr::ReferenceSpaceType::STAGE,
+                true,
             ),
             vr::ETrackingUniverseOrigin::Seated => reset_space(
                 local_space_reference,
                 local_space_adjusted,
                 xr::ReferenceSpaceType::LOCAL,
+                false,
             ),
         };
     }
