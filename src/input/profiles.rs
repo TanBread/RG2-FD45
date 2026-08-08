@@ -561,7 +561,12 @@ pub mod paths {
                 "b" => Some(Self::B),
                 "x" => Some(Self::X),
                 "y" => Some(Self::Y),
-                "application_menu" => Some(Self::Menu),
+                // "system" is another OpenVR-legacy name apps bind for the physical
+                // menu/system button, distinct from "application_menu" but referring to the
+                // same physical control on WMR/Touch-style controllers -- alias it the same
+                // way, so bindings like SUPERHOT's default oculus_touch MENU source
+                // (/user/hand/*/input/system/click) resolve instead of silently failing.
+                "application_menu" | "system" => Some(Self::Menu),
                 "trigger" => Some(Self::Trigger),
                 "grip" => Some(Self::Squeeze),
                 "thumbstick" | "joystick" => Some(Self::Thumbstick),
