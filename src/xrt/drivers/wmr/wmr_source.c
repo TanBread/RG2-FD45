@@ -299,7 +299,10 @@ wmr_source_node_destroy(struct xrt_frame_node *node)
 
 //! Create and open the frame server for IMU/camera streaming.
 struct xrt_fs *
-wmr_source_create(struct xrt_frame_context *xfctx, struct xrt_prober_device *dev_holo, struct wmr_hmd_config cfg)
+wmr_source_create(struct xrt_frame_context *xfctx,
+                  struct xrt_prober_device *dev_holo,
+                  struct wmr_hmd_config cfg,
+                  struct t_blob_sink *const *ctrl_blob_sinks)
 {
 	DRV_TRACE_MARKER();
 
@@ -332,15 +335,16 @@ wmr_source_create(struct xrt_frame_context *xfctx, struct xrt_prober_device *dev
 	}
 	ws->in_sinks.imu = &ws->imu_sink;
 
-	// Controller-tracking (frametype 0x2) frames: run LED blob detection per camera and show it in the debug
-	// GUI. Debug-only for now -- no t_constellation_tracker exists yet, so the visualizer's downstream blob
-	// sink is NULL.
+	// Controller-tracking (frametype 0x2) frames: run LED blob detection per camera, show it in the debug
+	// GUI, and forward the blobs to the constellation tracker's sink for this camera when there is one.
+	// ctrl_blob_sinks is NULL unless WMR_CONSTELLATION_CONTROLLERS is set, in which case the visualizer's
+	// downstream sink stays NULL and this is exactly the previous debug-only behaviour.
 	struct xrt_frame_sink *ctrl_cam_sinks[WMR_MAX_CAMERAS] = {NULL};
 	for (int i = 0; i < cfg.tcam_count; i++) {
 		u_sink_debug_init(&ws->ctrl_blob_debug_sinks[i]);
 
-		struct t_blob_sink *blob_sink = NULL;
-		u_sink_blob_visualizer_create(xfctx, NULL, &ws->ctrl_blob_debug_sinks[i], cfg.tcams[i]->roi.extent.w,
+		struct t_blob_sink *blob_sink = ctrl_blob_sinks != NULL ? ctrl_blob_sinks[i] : NULL;
+		u_sink_blob_visualizer_create(xfctx, blob_sink, &ws->ctrl_blob_debug_sinks[i], cfg.tcams[i]->roi.extent.w,
 		                              cfg.tcams[i]->roi.extent.h, &blob_sink);
 
 		struct t_rift_blobwatch_params bw_params = {

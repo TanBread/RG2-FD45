@@ -15,6 +15,8 @@
 #pragma once
 
 #include "tracking/t_tracking.h"
+#include "tracking/t_constellation.h"
+#include "constellation/t_constellation_tracker.h"
 #include "xrt/xrt_device.h"
 #include "xrt/xrt_frame.h"
 #include "xrt/xrt_prober.h"
@@ -52,6 +54,18 @@ struct wmr_headset_descriptor
 	int (*init_func)(struct wmr_hmd *wh);
 	void (*deinit_func)(struct wmr_hmd *wh);
 	void (*screen_enable_func)(struct wmr_hmd *wh, bool enable);
+};
+
+/*!
+ * Adapts the headset's own tracked pose to the interface the constellation tracker wants for
+ * the origin of a camera mosaic.
+ *
+ * @implements t_constellation_tracker_tracking_source
+ */
+struct wmr_constellation_head_source
+{
+	struct t_constellation_tracker_tracking_source base;
+	struct wmr_hmd *wh;
 };
 
 /*!
@@ -145,6 +159,21 @@ struct wmr_hmd
 		//! SLAM systems track the IMU pose, enabling this corrects it to middle of the eyes
 		bool imu2me;
 	} tracking;
+
+	//! Optional constellation (LED) tracking of the controllers, see WMR_CONSTELLATION_CONTROLLERS.
+	struct
+	{
+		//! NULL unless the option is on and setup succeeded.
+		struct t_constellation_tracker *tracker;
+
+		/*!
+		 * The camera mosaic's origin. Unlike a Rift, whose sensors sit on a desk, the WMR
+		 * tracking cameras are bolted to the headset and move with it, so the mosaic's origin
+		 * has to follow the head pose instead of being a fixed point in the room. This feeds
+		 * that pose to the tracker.
+		 */
+		struct wmr_constellation_head_source head_source;
+	} constellation;
 
 	//! Whether to track the HMD with 6dof SLAM or fallback to the `fusion` 3dof tracker
 	bool slam_over_3dof;

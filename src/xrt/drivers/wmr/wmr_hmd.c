@@ -82,6 +82,11 @@ DEBUG_GET_ONCE_NUM_OPTION(sleep_seconds, "WMR_DISPLAY_INIT_SLEEP_SECONDS", 4)
 //! Specifies whether the user wants to use the hand tracker.
 DEBUG_GET_ONCE_BOOL_OPTION(wmr_handtracking, "WMR_HANDTRACKING", true)
 
+//! Opt-in for now: creates the constellation tracker over the headset's own tracking cameras.
+//! No devices are registered with it yet, so with this on the tracker exists and consumes blobs
+//! but nothing changes about any reported pose.
+DEBUG_GET_ONCE_BOOL_OPTION(wmr_constellation_controllers, "WMR_CONSTELLATION_CONTROLLERS", false)
+
 #ifdef XRT_FEATURE_SLAM
 //! Whether to submit samples to the SLAM tracker from the start.
 DEBUG_GET_ONCE_OPTION(slam_submit_from_start, "SLAM_SUBMIT_FROM_START", NULL)
@@ -1263,7 +1268,7 @@ wmr_hmd_destroy(struct xrt_device *xdev)
 	u_device_free(&wh->base);
 }
 
-XRT_MAYBE_UNUSED static struct t_camera_calibration
+static struct t_camera_calibration
 wmr_hmd_get_cam_calib(struct wmr_hmd *wh, int cam_index)
 {
 	struct t_camera_calibration res;
@@ -1292,6 +1297,127 @@ wmr_hmd_get_cam_calib(struct wmr_hmd *wh, int cam_index)
 	res.wmr.rpmax = intr->params.metric_radius;
 
 	return res;
+}
+
+static void
+wmr_hmd_constellation_head_get_tracked_pose(struct t_constellation_tracker_tracking_source *tts,
+                                            int64_t when_ns,
+                                            struct xrt_space_relation *out_relation)
+{
+	struct wmr_constellation_head_source *source = (struct wmr_constellation_head_source *)tts;
+	struct wmr_hmd *wh = source->wh;
+
+	// Deliberately the device entry point, not one of the two tracker-specific helpers: this has to
+	// follow whatever the head is actually being tracked by right now (SLAM when it is up, 3dof
+	// otherwise), including the wh->offset correction, exactly like any other consumer sees it.
+	xrt_result_t xret = xrt_device_get_tracked_pose(&wh->base, XRT_INPUT_GENERIC_HEAD_POSE, when_ns, out_relation);
+	if (xret != XRT_SUCCESS) {
+		U_ZERO(out_relation);
+	}
+}
+
+/*!
+ * Build the constellation tracker over the headset's own tracking cameras.
+ *
+ * The camera mosaic is the whole set of tracking cameras: they are on one rigid body and are
+ * exposure-synchronised with each other, which is exactly the mosaic contract. Their origin
+ * moves with the head, so the mosaic gets a tracking source rather than the fixed room pose a
+ * Rift sensor gets.
+ *
+ * On success fills @p out_blob_sinks with one sink per tracking camera, to be handed to
+ * wmr_source_create() so the blobwatch output added in the previous patch reaches the tracker.
+ * No devices are registered here yet -- that is the next patch -- so the tracker has nothing to
+ * solve for and no pose anywhere changes.
+ *
+ * @return true if the tracker was created.
+ */
+static bool
+wmr_hmd_setup_constellation_tracker(struct wmr_hmd *wh, struct t_blob_sink **out_blob_sinks)
+{
+	if (wh->config.tcam_count <= 0) {
+		WMR_WARN(wh, "No tracking cameras, cannot do constellation tracking");
+		return false;
+	}
+
+	wh->constellation.head_source.base.get_tracked_pose = wmr_hmd_constellation_head_get_tracked_pose;
+	wh->constellation.head_source.wh = wh;
+
+	struct t_constellation_tracker_params params = {
+	    .flags = T_CONSTELLATION_TRACKER_FLAGS_NONE,
+	    .num_mosaics = 1,
+	};
+	struct t_constellation_tracker_camera_mosaic *mosaic = &params.mosaics[0];
+	mosaic->tracking_origin = &wh->constellation.head_source.base;
+
+	// Same 180-degree-about-X flip wmr_config_precompute_transforms() uses: WMR is X right, Y
+	// down, Z forward; OpenXR is X right, Y up, Z backward. The saved P_ht0_me is already in
+	// OpenXR coordinates but the per-camera extrinsics in the config are not, so they have to be
+	// converted before the two can be composed.
+	const struct xrt_pose P_oxr_wmr = {{.x = 1.0f, .y = 0.0f, .z = 0.0f, .w = 0.0f}, XRT_VEC3_ZERO};
+	struct xrt_pose P_wmr_oxr = {0};
+	math_pose_invert(&P_oxr_wmr, &P_wmr_oxr);
+
+	// P_A_B is the placement of B in A's frame (see conventions.md), so both stored transforms
+	// point the wrong way for what is wanted here and have to be inverted: the config gives
+	// P_ci_c0 and P_ht0_me, and what goes into pose_in_origin is the placement of each camera
+	// in the middle-of-the-eyes frame, P_me_ci = P_me_ht0 * P_ht0_ci.
+	struct xrt_pose P_me_ht0 = {0};
+	math_pose_invert(&wh->config.sensors.transforms.P_ht0_me, &P_me_ht0);
+
+	for (int i = 0; i < wh->config.tcam_count && i < XRT_TRACKING_MAX_CAMS; i++) {
+		// P_A_B is such that B = P_A_B * A, see conventions.md. tcams[i]->pose is P_ci_c0.
+		struct xrt_pose P_ci_c0 = wh->config.tcams[i]->pose;
+
+		if (i == 2 || i == 3) {
+			//! @note Same quirk wmr_hmd_fill_slam_cams_calibration() handles: the G2v2
+			//! calibration json has the HT2 and HT3 extrinsics flipped with respect to the
+			//! order the third and fourth images arrive over usb.
+			P_ci_c0 = wh->config.tcams[i == 2 ? 3 : 2]->pose;
+		}
+
+		struct xrt_pose P_c0_ci = {0};
+		math_pose_invert(&P_ci_c0, &P_c0_ci);
+
+		// Sandwich into OpenXR coordinates -- the camera extrinsics in the config are raw WMR
+		// while the stored P_ht0_me is already OpenXR, so the two cannot be chained as they are.
+		struct xrt_pose P_oxr_c0_ci = {0};
+		math_pose_transform(&P_c0_ci, &P_wmr_oxr, &P_oxr_c0_ci);
+		math_pose_transform(&P_oxr_wmr, &P_oxr_c0_ci, &P_oxr_c0_ci);
+
+		// c0 == ht0, so this lands the camera in the frame the head pose fed to the mosaic
+		// above is expressed in.
+		struct xrt_pose P_me_ci = {0};
+		math_pose_transform(&P_me_ht0, &P_oxr_c0_ci, &P_me_ci);
+
+		mosaic->cameras[mosaic->num_cameras++] = (struct t_constellation_tracker_camera){
+		    .calibration = wmr_hmd_get_cam_calib(wh, i),
+		    .has_concrete_pose = true,
+		    .pose_in_origin = P_me_ci,
+		};
+
+		// Worth printing: a rigid transform preserves the distances between the cameras, so
+		// these positions can be checked against the raw extrinsics in the config without any
+		// hardware -- getting the composition backwards collapses them onto each other instead,
+		// which is exactly how the first version of this was caught.
+		WMR_DEBUG(wh, "Constellation camera %d at (%f, %f, %f) in head space", i, P_me_ci.position.x,
+		          P_me_ci.position.y, P_me_ci.position.z);
+	}
+
+	int ret = t_constellation_tracker_create(&wh->tracking.xfctx, &params, &wh->constellation.tracker);
+	if (ret != 0) {
+		WMR_ERROR(wh, "Failed to create the constellation tracker with code %d", ret);
+		wh->constellation.tracker = NULL;
+		return false;
+	}
+
+	for (size_t i = 0; i < mosaic->num_cameras; i++) {
+		out_blob_sinks[i] = mosaic->cameras[i].blob_sink;
+	}
+
+	WMR_INFO(wh, "Constellation tracker created over %zu tracking cameras (no devices registered yet)",
+	         mosaic->num_cameras);
+
+	return true;
 }
 
 XRT_MAYBE_UNUSED static struct xrt_vec2
@@ -2009,8 +2135,17 @@ wmr_hmd_create(enum wmr_headset_type hmd_type,
 	// Switch on IMU on the HMD.
 	hololens_sensors_enable_imu(wh);
 
+	// Has to happen before the source is created: the source needs the tracker's blob sinks to
+	// hook the controller-frame blobwatches up to, and they only exist once the tracker does.
+	struct t_blob_sink *ctrl_blob_sinks[XRT_TRACKING_MAX_CAMS] = {NULL};
+	bool constellation_ok = false;
+	if (debug_get_bool_option_wmr_constellation_controllers()) {
+		constellation_ok = wmr_hmd_setup_constellation_tracker(wh, ctrl_blob_sinks);
+	}
+
 	// Switch on data streams on the HMD (only cameras for now as IMU is not yet integrated into wmr_source)
-	wh->tracking.source = wmr_source_create(&wh->tracking.xfctx, dev_holo, wh->config);
+	wh->tracking.source =
+	    wmr_source_create(&wh->tracking.xfctx, dev_holo, wh->config, constellation_ok ? ctrl_blob_sinks : NULL);
 
 	struct xrt_slam_sinks sinks = {0};
 	struct xrt_device *hand_device = NULL;
