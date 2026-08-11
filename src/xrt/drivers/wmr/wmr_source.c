@@ -74,6 +74,7 @@ struct wmr_source
 
 	// Controller-tracking (constellation) frames: blob detection only for now, debug-only, no tracker wired yet
 	struct u_sink_debug ctrl_blob_debug_sinks[WMR_MAX_CAMERAS]; //!< Sink to display detected LED blobs in UI
+	bool ctrl_blobs_enabled; //!< Whether the controller-frame blob chain was built at all
 
 	bool is_running;              //!< Whether the device is streaming
 	bool first_imu_received;      //!< Don't send frames until first IMU sample
@@ -279,7 +280,9 @@ wmr_source_node_destroy(struct xrt_frame_node *node)
 	WMR_DEBUG(ws, "Destroying WMR source");
 	for (int i = 0; i < ws->config.tcam_count; i++) {
 		u_sink_debug_destroy(&ws->ui_cam_sinks[i]);
-		u_sink_debug_destroy(&ws->ctrl_blob_debug_sinks[i]);
+		if (ws->ctrl_blobs_enabled) {
+			u_sink_debug_destroy(&ws->ctrl_blob_debug_sinks[i]);
+		}
 	}
 	m_ff_vec3_f32_free(&ws->gyro_ff);
 	m_ff_vec3_f32_free(&ws->accel_ff);
@@ -337,10 +340,16 @@ wmr_source_create(struct xrt_frame_context *xfctx,
 
 	// Controller-tracking (frametype 0x2) frames: run LED blob detection per camera, show it in the debug
 	// GUI, and forward the blobs to the constellation tracker's sink for this camera when there is one.
-	// ctrl_blob_sinks is NULL unless WMR_CONSTELLATION_CONTROLLERS is set, in which case the visualizer's
-	// downstream sink stays NULL and this is exactly the previous debug-only behaviour.
+	//
+	// Gated behind WMR_CONSTELLATION_CONTROLLERS, like the tracker itself. When this was added it ran
+	// unconditionally, which was wrong twice over: it is debug-only work, and it is debug-only work
+	// performed inside img_xfer_cb, the same realtime USB callback that feeds SLAM. Blob detection on
+	// roughly two of every three camera transfers is not free, and an experiment that turned the
+	// constellation tracker "off" was still paying for all of it -- which made the flag useless as an
+	// A/B control precisely when one was needed to explain a SLAM divergence.
 	struct xrt_frame_sink *ctrl_cam_sinks[WMR_MAX_CAMERAS] = {NULL};
-	for (int i = 0; i < cfg.tcam_count; i++) {
+	ws->ctrl_blobs_enabled = ctrl_blob_sinks != NULL;
+	for (int i = 0; ws->ctrl_blobs_enabled && i < cfg.tcam_count; i++) {
 		u_sink_debug_init(&ws->ctrl_blob_debug_sinks[i]);
 
 		struct t_blob_sink *blob_sink = ctrl_blob_sinks != NULL ? ctrl_blob_sinks[i] : NULL;
@@ -397,7 +406,7 @@ wmr_source_create(struct xrt_frame_context *xfctx,
 		(void)snprintf(label, sizeof(label), "Camera %d", i);
 		u_var_add_sink_debug(ws, &ws->ui_cam_sinks[i], label);
 	}
-	for (int i = 0; i < cfg.tcam_count; i++) {
+	for (int i = 0; ws->ctrl_blobs_enabled && i < cfg.tcam_count; i++) {
 		char label[] = "Controller Blob Cam NNNNNNNNNNN";
 		(void)snprintf(label, sizeof(label), "Controller Blob Cam %d", i);
 		u_var_add_sink_debug(ws, &ws->ctrl_blob_debug_sinks[i], label);
