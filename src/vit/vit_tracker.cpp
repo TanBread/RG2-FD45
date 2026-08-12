@@ -168,6 +168,14 @@ struct Tracker::Implementation {
     ASSERT(cam_count > 1, "Basalt doesn't support running with %d cameras", cam_count);
     calib_data_ready.cam.resize(cam_count, false);
 
+    // Bound the output queue in every path, not only when a unified config file was
+    // given. pop_state() implements "push the newest, drop the oldest" with
+    // `while (!try_push(x)) pop(_)`, which is a no-op on an unbounded queue: the
+    // caller-driven path (add_cam/imu_calibration, i.e. how Monado drives this by
+    // default) therefore let the queue grow without limit instead of dropping stale
+    // states. Same capacity as the config-file path used.
+    monado_out_state_queue.set_capacity(32);
+
     if (config->file == nullptr) {
       // For the pipeline to work now, the user will need to use add_cam/imu_calibration
       return;
@@ -176,9 +184,16 @@ struct Tracker::Implementation {
     load_unified_config(config->file);
 
     vio_config.load(config_path);
-    load_calibration_data(cam_calib_path);
 
-    monado_out_state_queue.set_capacity(32);
+    // cam-calib is optional now. Leaving it out is what lets a unified config file carry
+    // ONLY pipeline settings while the calibration still arrives through
+    // add_camera_calibration/add_imu_calibration -- i.e. sweep the VIO config against a
+    // real device without hand-writing its calibration in Basalt's own format first.
+    if (!cam_calib_path.empty()) {
+      load_calibration_data(cam_calib_path);
+    } else {
+      std::cout << "Basalt: no cam-calib in the config file, expecting calibration from the caller\n";
+    }
   }
 
   static vit::Result get_supported_extensions(vit::TrackerExtensionSet *out_exts) {
@@ -215,7 +230,7 @@ struct Tracker::Implementation {
     CLI::App app{"Options for the Basalt SLAM Tracker"};
 
     app.add_option("--show-gui", show_gui, "Show GUI");
-    app.add_option("--cam-calib", cam_calib_path, "Ground-truth camera calibration used for simulation.")->required();
+    app.add_option("--cam-calib", cam_calib_path, "Ground-truth camera calibration used for simulation.");
     app.add_option("--config-path", config_path, "Path to config file.")->required();
     app.add_option("--marg-data", marg_data_path, "Path to folder where marginalization data will be stored.");
     app.add_option("--print-queue", print_queue, "Poll and print for queue sizes.");
