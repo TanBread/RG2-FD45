@@ -120,6 +120,7 @@ struct Tracker::Implementation {
   bool use_double = false;
   bool deterministic = false;
   int num_threads = 1;
+  size_t input_frames_dropped = 0;  //!< Frames dropped by push_frame's drop-oldest policy
 
   // VIO members
   struct {
@@ -400,6 +401,15 @@ struct Tracker::Implementation {
     image_data_queue = &opt_flow_ptr->input_img_queue;
     ASSERT_(image_data_queue != nullptr);
 
+    // The queue's default capacity of 10 is a latency reservoir, not a safety margin: with
+    // the optical flow slower than the camera (measured on a G2 rig, 2026-08-13: ~26 fps
+    // processed vs 30 fps in) it sits permanently full, so every frame waits ~380 ms in it
+    // before the frontend even sees it, and the pose the integrator anchors to ends up
+    // 0.5-0.9 s old. vio_enforce_realtime cannot fix this: it drops in the VIO stage,
+    // downstream of this queue. Two slots keep the frontend busy while the next frame is
+    // being assembled; push_frame's drop-oldest policy (below) does the rest.
+    image_data_queue->set_capacity(2);
+
     vio = VioEstimatorFactory::getVioEstimator(vio_config, calib, constants::g, true, use_double);
     imu_data_queue = &vio->imu_data_queue;
     ASSERT_(imu_data_queue != nullptr);
@@ -509,7 +519,26 @@ struct Tracker::Implementation {
     if (i == cam_count - 1) {
       partial_frame->addTime("frames_read");
       partial_frame->addTime("frames_pushed");
-      image_data_queue->push(partial_frame);
+      if (deterministic) {
+        // Deterministic mode runs caller and frontend in lockstep; dropping would desync it.
+        image_data_queue->push(partial_frame);
+      } else {
+        // Push the newest, drop the oldest -- same policy as monado_out_state_queue above.
+        // A blocking push against a full queue parks the caller's camera thread, which
+        // back-pressures the integration into dropping frames blindly at its own door while
+        // the frames that do get through age in the queue as pure latency. Dropping the
+        // OLDEST here keeps the same effective frame rate but always hands the frontend the
+        // freshest image there is.
+        OpticalFlowInput::Ptr dropped;
+        while (!image_data_queue->try_push(partial_frame)) {
+          if (image_data_queue->try_pop(dropped)) {
+            if (++input_frames_dropped % 300 == 0) {
+              std::cout << "vit: input_img_queue dropped " << input_frames_dropped
+                        << " frames so far (frontend slower than camera)" << std::endl;
+            }
+          }
+        }
+      }
       if (show_gui) ui.update_last_image(partial_frame);
       if (deterministic) pop_state();
     }
