@@ -159,6 +159,10 @@ class OpticalFlowBase {
   tbb::concurrent_queue<PoseVelBiasState<double>::Ptr> input_state_queue;
   tbb::concurrent_queue<LandmarkBundle::Ptr> input_lm_bundle_queue;
   tbb::concurrent_bounded_queue<OpticalFlowResult::Ptr>* output_queue = nullptr;
+  /// When true, push results with a drop-oldest policy instead of blocking (set by the
+  /// VIT tracker for the live Monado path; offline/deterministic paths leave it false).
+  bool output_nonblock = false;
+  size_t output_results_dropped = 0;  //!< Results dropped by the drop-oldest policy
 
   Eigen::MatrixXf patch_coord;
   double depth_guess = -1;

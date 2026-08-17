@@ -416,6 +416,24 @@ struct Tracker::Implementation {
     imu_data_queue = &vio->imu_data_queue;
     ASSERT_(imu_data_queue != nullptr);
 
+    // BASALT_VISION_NONBLOCK (default ON): cap the optical-flow -> VIO queue at 2 and
+    // push with drop-oldest, mirroring what 0002 did for the image input queue. The stock
+    // capacity of 10 is the third and last latency reservoir on the live path: measured
+    // 2026-08-17 on the lab G2 under SLAM + constellation + both controllers, the backend
+    // saturates at ~63-66 ms/frame, an early burst fills the queue, and with arrival rate
+    // == service rate it never drains again -- delivered-pose age locks at capacity x
+    // service time = ~632 ms, which is exactly T192/T194's collapse period. Pose RATE
+    // stays healthy (~15 Hz), so nothing in the output stream flags it; only the wearer
+    // (head motion reflected ~1 s late) and the IN-vs-OUT t_ns delta in VIT_COLLAPSE_LOG
+    // see it. Set =0 to restore the stock queue for an A/B. Deterministic mode keeps the
+    // stock lossless blocking queue regardless.
+    const char* vnb = std::getenv("BASALT_VISION_NONBLOCK");
+    const bool vision_nonblock = vnb == nullptr || (vnb[0] != '0' && vnb[0] != 'f' && vnb[0] != 'F');
+    if (!deterministic && vision_nonblock) {
+      vio->vision_data_queue.set_capacity(2);
+      opt_flow_ptr->output_nonblock = true;
+    }
+
     opt_flow_ptr->output_queue = &vio->vision_data_queue;
     opt_flow_ptr->show_gui = show_gui;
     if (show_gui) {

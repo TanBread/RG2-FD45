@@ -95,7 +95,9 @@ class FrameToFrameOpticalFlow final : public OpticalFlowTyped<Scalar, Pattern> {
   using OpticalFlowBase::latest_lm_bundle;
   using OpticalFlowBase::latest_state;
   using OpticalFlowBase::old_pyramid;
+  using OpticalFlowBase::output_nonblock;
   using OpticalFlowBase::output_queue;
+  using OpticalFlowBase::output_results_dropped;
   using OpticalFlowBase::patch_coord;
   using OpticalFlowBase::predicted_state;
   using OpticalFlowBase::processing_thread;
@@ -339,7 +341,24 @@ class FrameToFrameOpticalFlow final : public OpticalFlowTyped<Scalar, Pattern> {
 
     if (output_queue && frame_counter % config.optical_flow_skip_frames == 0) {
       transforms->input_images->addTime("frontend_keypoints_pushed");
-      output_queue->push(transforms);
+      if (output_nonblock) {
+        // Drop-oldest instead of blocking, the same policy 0001 gave the state output
+        // queue and 0002 gave the image input queue -- this queue was the last blocking
+        // reservoir on the live path. Measured 2026-08-17 (lab, real G2, SLAM +
+        // constellation + both controllers): with the backend saturated at ~63-66 ms per
+        // frame, the stock capacity-10 blocking queue filled once during an early burst
+        // and never drained (arrival rate == service rate), pinning delivered-pose age at
+        // capacity x service time = ~632 ms -- T192/T194's "magic number", finally
+        // sourced. The wearer feels that as head motion reflected ~1 s late. When the
+        // queue is not full, try_push succeeds first try and this is a strict no-op
+        // relative to the blocking push.
+        while (!output_queue->try_push(transforms)) {
+          OpticalFlowResult::Ptr dropped;
+          if (output_queue->try_pop(dropped)) output_results_dropped++;
+        }
+      } else {
+        output_queue->push(transforms);
+      }
     }
 
     if (of_log) {
@@ -351,7 +370,7 @@ class FrameToFrameOpticalFlow final : public OpticalFlowTyped<Scalar, Pattern> {
       double total_ms = std::chrono::duration<double, std::milli>(of_t1 - of_t0).count();
       double recall_ms = std::chrono::duration<double, std::milli>(of_rec1 - of_rec0).count();
       std::cout << "vit_of total_ms=" << total_ms << " recall_ms=" << recall_ms << " keypoints=" << nkp
-                << " patches=" << patches.size() << std::endl;
+                << " patches=" << patches.size() << " outq_dropped=" << output_results_dropped << std::endl;
     }
 
     frame_counter++;
