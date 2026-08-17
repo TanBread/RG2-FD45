@@ -188,8 +188,15 @@ class FrameToFrameOpticalFlow final : public OpticalFlowTyped<Scalar, Pattern> {
     // of the arriving IMU, so this catch-up loop blocks for real-time IMU -- a self-sustaining stall.
     // Non-blocking integrates whatever is buffered and extends the last sample to curr_t_ns (the
     // "pretend last IMU happened now" step below), trading a little prediction accuracy for no stall.
-    // Default OFF pending a drift A/B; flip the default once confirmed (collapse gone + drift OK).
-    static const bool nonblock = std::getenv("BASALT_IMU_NONBLOCK_CATCHUP") != nullptr;
+    // Default ON since 2026-08-17: validated over a >15 min turntable soak with zero collapse
+    // (docs/39 "Validation -- PASSED"), and a strict no-op on the healthy path (try_pop == the old
+    // blocking pop whenever the 250 Hz IMU is ahead of the image time, which is always except during
+    // the pathological empty-queue collapse). Set BASALT_IMU_NONBLOCK_CATCHUP=0 to restore the old
+    // blocking behaviour (e.g. for a drift A/B).
+    static const bool nonblock = [] {
+      const char* e = std::getenv("BASALT_IMU_NONBLOCK_CATCHUP");
+      return e == nullptr || (e[0] != '0' && e[0] != 'f' && e[0] != 'F');
+    }();
 
     auto pop_imu = [&](ImuData<double>::Ptr& data) -> bool {
       ImuData<double>::Ptr sample;
