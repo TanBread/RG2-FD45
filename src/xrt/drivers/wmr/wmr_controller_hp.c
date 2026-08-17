@@ -405,6 +405,17 @@ wmr_controller_hp_packet_parse(struct wmr_controller_hp *ctrl, const unsigned ch
 	if (wcb->base.device_type == XRT_DEVICE_TYPE_LEFT_HAND_CONTROLLER &&
 	    debug_get_bool_option_wmr_controller_left_yaw_gyro_invert()) {
 		last_input->imu.gyro.y = -last_input->imu.gyro.y;
+		// MEASURED NEGATIVE RESULT, do not re-add (2026-08-17): negating the
+		// accel Y here too -- which the frame-reconciliation algebra suggested as
+		// the "coherent" diag(1,-1,1) on both sensors -- made the left controller
+		// PRECESS: a 3D figure-8 wound up whole extra turns instead of closing
+		// (a wearer reported it kept making full extra turns), while the right's
+		// closed exactly.
+		// A flipped gravity reference fighting a correct gyro never settles. The
+		// empirical truth is gyro-only: with just the gyro negation a wearer
+		// reported all three axes rotating correctly, leaving only a constant
+		// heading offset -- which is the separate
+		// no-absolute-yaw-reference problem, not a frame error.
 	}
 
 	uint32_t prev_ticks = last_input->imu.timestamp_ticks & UINT32_C(0xFFFFFFFF);
