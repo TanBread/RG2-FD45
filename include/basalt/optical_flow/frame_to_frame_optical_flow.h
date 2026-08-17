@@ -182,9 +182,22 @@ class FrameToFrameOpticalFlow final : public OpticalFlowTyped<Scalar, Pattern> {
 
     if (input_imu_queue.empty()) return pim;
 
+    // BASALT_IMU_NONBLOCK_CATCHUP=1: do not block waiting for the IMU stream to catch up to the
+    // image timestamp. The blocking pop below stalls ~600 ms per frame during the SLAM pose-rate
+    // collapse (docs/39, T192-T195): once frames are dropped, each processed image is ~600 ms ahead
+    // of the arriving IMU, so this catch-up loop blocks for real-time IMU -- a self-sustaining stall.
+    // Non-blocking integrates whatever is buffered and extends the last sample to curr_t_ns (the
+    // "pretend last IMU happened now" step below), trading a little prediction accuracy for no stall.
+    // Default OFF pending a drift A/B; flip the default once confirmed (collapse gone + drift OK).
+    static const bool nonblock = std::getenv("BASALT_IMU_NONBLOCK_CATCHUP") != nullptr;
+
     auto pop_imu = [&](ImuData<double>::Ptr& data) -> bool {
       ImuData<double>::Ptr sample;
-      input_imu_queue.pop(sample);  // Blocking pop
+      if (nonblock) {
+        if (!input_imu_queue.try_pop(sample)) return false;  // queue empty: stop, do not block
+      } else {
+        input_imu_queue.pop(sample);  // Blocking pop (original behaviour)
+      }
       if (sample == nullptr) return false;
 
       // Calibrate sample
@@ -208,7 +221,7 @@ class FrameToFrameOpticalFlow final : public OpticalFlowTyped<Scalar, Pattern> {
 
     while (data->t_ns <= curr_t_ns) {
       pim.integrate(*data, accel_cov, gyro_cov);
-      if (!pop_imu(data)) return pim;
+      if (!pop_imu(data)) break;  // no more IMU (queue empty when non-blocking, or shutdown): extend below
     }
 
     // Pretend last IMU sample before "now" happened now
