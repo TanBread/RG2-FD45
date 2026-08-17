@@ -54,6 +54,10 @@ OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
 #include <basalt/utils/keypoints.h>
 #include <basalt/vi_estimator/landmark_database.h>
 
+#include <chrono>
+#include <cstdlib>
+#include <iostream>
+
 namespace basalt {
 
 /// Unlike PatchOpticalFlow, FrameToFrameOpticalFlow always tracks patches
@@ -207,6 +211,18 @@ class FrameToFrameOpticalFlow final : public OpticalFlowTyped<Scalar, Pattern> {
 
     const size_t num_cams = getNumCams();
 
+    // Env-gated SLAM-collapse frontend instrumentation (VIT_COLLAPSE_LOG). The pose-rate collapse
+    // is upstream of the VIO (opt/marg stay ~2ms) -> it is here in the optical-flow frontend. Time
+    // the whole processFrame and recallPoints() specifically, and log tracked-keypoint count and
+    // the patches map size (patches are "never getting deleted" per the TODO in addPoints, and grow
+    // unbounded when recall is enabled). Off by default (one getenv).
+    static const bool of_log = std::getenv("VIT_COLLAPSE_LOG") != nullptr;
+    std::chrono::steady_clock::time_point of_t0, of_rec0, of_rec1;
+    if (of_log) {
+      of_t0 = std::chrono::steady_clock::now();
+      of_rec0 = of_rec1 = of_t0;
+    }
+
     if (t_ns < 0) {
       t_ns = curr_t_ns;
 
@@ -276,7 +292,9 @@ class FrameToFrameOpticalFlow final : public OpticalFlowTyped<Scalar, Pattern> {
 
       for (size_t i = 0; i < num_cams; i++) updateCellCounts(i);
 
+      if (of_log) of_rec0 = std::chrono::steady_clock::now();
       if (config.optical_flow_recall_enable) recallPoints();
+      if (of_log) of_rec1 = std::chrono::steady_clock::now();
       transforms->input_images->addTime("frontend_recall_ended");
       addPoints();
       filterPoints();
@@ -286,6 +304,18 @@ class FrameToFrameOpticalFlow final : public OpticalFlowTyped<Scalar, Pattern> {
     if (output_queue && frame_counter % config.optical_flow_skip_frames == 0) {
       transforms->input_images->addTime("frontend_keypoints_pushed");
       output_queue->push(transforms);
+    }
+
+    if (of_log) {
+      auto of_t1 = std::chrono::steady_clock::now();
+      size_t nkp = 0;
+      if (transforms) {
+        for (size_t i = 0; i < transforms->keypoints.size(); i++) nkp += transforms->keypoints[i].size();
+      }
+      double total_ms = std::chrono::duration<double, std::milli>(of_t1 - of_t0).count();
+      double recall_ms = std::chrono::duration<double, std::milli>(of_rec1 - of_rec0).count();
+      std::cout << "vit_of total_ms=" << total_ms << " recall_ms=" << recall_ms << " keypoints=" << nkp
+                << " patches=" << patches.size() << std::endl;
     }
 
     frame_counter++;
