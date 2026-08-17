@@ -431,7 +431,17 @@ struct Tracker::Implementation {
     const bool vision_nonblock = vnb == nullptr || (vnb[0] != '0' && vnb[0] != 'f' && vnb[0] != 'F');
     if (!deterministic && vision_nonblock) {
       vio->vision_data_queue.set_capacity(2);
-      opt_flow_ptr->output_nonblock = true;
+      // Drop-oldest on THIS queue is a measured negative result (2026-08-17, same night,
+      // one relaunch later): the backend then only ever sees the newest survivor, frames
+      // arrive ~400 ms apart, every one of them crosses the keyframe threshold, and the
+      // per-frame cost explodes 66 -> ~400 ms (full optimize+marginalize each time) -- a
+      // self-reinforcing ratchet down to 2.5 Hz, WORSE than the latency it was meant to
+      // fix. A blocking push into the capacity-2 queue instead propagates backpressure to
+      // the input side, where 0002's drop-oldest already sheds load at a rate the backend
+      // tolerates (measured equilibrium ~66 ms/frame, most frames non-KF). Kept as an
+      // opt-in experiment knob only.
+      const char* vdo = std::getenv("BASALT_VISION_DROP_OLDEST");
+      opt_flow_ptr->output_nonblock = vdo != nullptr && (vdo[0] == '1' || vdo[0] == 't' || vdo[0] == 'T');
     }
 
     opt_flow_ptr->output_queue = &vio->vision_data_queue;
