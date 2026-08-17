@@ -55,6 +55,8 @@ OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
 #include <sophus/se3.hpp>
 
 #include <cstdio>
+#include <cstdlib>
+#include <chrono>
 #include <memory>
 #include <string>
 #include <thread>
@@ -517,6 +519,26 @@ struct Tracker::Implementation {
     for (uint32_t j = 0; j < s->width * s->height; j++) { mimg->ptr[j] = img.at<uchar>(j) << 8; }
 
     if (i == cam_count - 1) {
+      {
+        // Env-gated SLAM-collapse instrumentation (T192-T195): input-side rate/queue.
+        // Set VIT_COLLAPSE_LOG=1 to enable. Discriminates input starvation / bad
+        // timestamps / queue backpressure at collapse onset. Off by default (one getenv).
+        static const bool collapse_log = std::getenv("VIT_COLLAPSE_LOG") != nullptr;
+        if (collapse_log) {
+          static std::chrono::steady_clock::time_point last_in{};
+          static int64_t last_in_ts = 0;
+          auto now = std::chrono::steady_clock::now();
+          double wall_ms = last_in.time_since_epoch().count() == 0
+                               ? 0.0
+                               : std::chrono::duration<double, std::milli>(now - last_in).count();
+          double ts_gap_ms = last_in_ts == 0 ? 0.0 : (double)(partial_frame->t_ns - last_in_ts) / 1e6;
+          std::cout << "vit_collapse IN  wall_ms=" << wall_ms << " frame_ts_gap_ms=" << ts_gap_ms
+                    << " imgq=" << image_data_queue->size() << " dropped=" << input_frames_dropped
+                    << " t_ns=" << partial_frame->t_ns << std::endl;
+          last_in = now;
+          last_in_ts = partial_frame->t_ns;
+        }
+      }
       partial_frame->addTime("frames_read");
       partial_frame->addTime("frames_pushed");
       if (deterministic) {
@@ -587,6 +609,29 @@ struct Tracker::Implementation {
       return false;
     }
     data->input_images->addTime("consumer_state_received");
+
+    {
+      // Env-gated SLAM-collapse instrumentation (T192-T195): output-side rate/latency.
+      // This is where the ~1.5 Hz / ~640 ms near-constant collapse is observed. wall_ms is
+      // the real output interval; frame_ts_gap_ms is the input-timestamp spacing of the
+      // frames that make it out; imgq/dropped expose whether the input queue is backing up.
+      static const bool collapse_log = std::getenv("VIT_COLLAPSE_LOG") != nullptr;
+      if (collapse_log) {
+        static std::chrono::steady_clock::time_point last_out{};
+        static int64_t last_out_ts = 0;
+        auto now = std::chrono::steady_clock::now();
+        double wall_ms = last_out.time_since_epoch().count() == 0
+                             ? 0.0
+                             : std::chrono::duration<double, std::milli>(now - last_out).count();
+        int64_t frame_ts = data->input_images->t_ns;
+        double ts_gap_ms = last_out_ts == 0 ? 0.0 : (double)(frame_ts - last_out_ts) / 1e6;
+        std::cout << "vit_collapse OUT wall_ms=" << wall_ms << " frame_ts_gap_ms=" << ts_gap_ms
+                  << " imgq=" << image_data_queue->size() << " dropped=" << input_frames_dropped
+                  << " t_ns=" << frame_ts << std::endl;
+        last_out = now;
+        last_out_ts = frame_ts;
+      }
+    }
 
     if (show_gui) ui.log_vio_data(data);
 
