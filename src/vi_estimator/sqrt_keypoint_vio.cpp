@@ -47,6 +47,8 @@ OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
 
 #include <basalt/linearization/linearization_base.hpp>
 #include <memory>
+#include <chrono>
+#include <cstdlib>
 
 #include <tbb/blocked_range.h>
 #include <tbb/parallel_for.h>
@@ -1641,13 +1643,34 @@ bool SqrtKeypointVioEstimator<Scalar_>::optimize() {
 template <class Scalar_>
 bool SqrtKeypointVioEstimator<Scalar_>::optimize_and_marg(const std::map<int64_t, int>& num_points_connected,
                                                           const std::unordered_set<KeypointId>& lost_landmaks) {
+  // Env-gated deep VIO instrumentation (VIT_COLLAPSE_LOG): time optimize() vs marginalize()
+  // separately and log the state sizes that could grow unbounded over a session. The SLAM
+  // pose-rate collapse (T192-T195) reproduced as a periodic ~600ms stall with a slow (~10 min)
+  // onset -- consistent with the optimization window / map growing until each optimize takes
+  // ~600ms. This pins WHICH structure grows and WHERE the time goes. Off by default.
+  static const bool vio_log = std::getenv("VIT_COLLAPSE_LOG") != nullptr;
+
   bool success = true;
+
+  std::chrono::steady_clock::time_point t0, t1, t2;
+  if (vio_log) t0 = std::chrono::steady_clock::now();
 
   success &= optimize();
   if (!success) return false;
 
+  if (vio_log) t1 = std::chrono::steady_clock::now();
+
   success &= marginalize(num_points_connected, lost_landmaks);
   if (!success) return false;
+
+  if (vio_log) {
+    t2 = std::chrono::steady_clock::now();
+    double opt_ms = std::chrono::duration<double, std::milli>(t1 - t0).count();
+    double marg_ms = std::chrono::duration<double, std::milli>(t2 - t1).count();
+    std::cout << "vit_vio opt_ms=" << opt_ms << " marg_ms=" << marg_ms
+              << " frame_states=" << frame_states.size() << " frame_poses=" << frame_poses.size()
+              << " landmarks=" << lmdb.numLandmarks() << " marg_H=" << marg_data.H.rows() << std::endl;
+  }
 
   return success;
 }
