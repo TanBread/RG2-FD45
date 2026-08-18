@@ -403,6 +403,10 @@ fn input_state_flow() {
 
     f.load_actions(c"actions.json");
 
+    // load_action_manifest now always creates+attaches the legacy action set alongside the
+    // manifest (see get_or_create_legacy_actions), so titles that mix both APIs keep working
+    // via GetControllerState -- this used to be `is_none()` back when legacy and manifest
+    // actions were mutually exclusive.
     assert!(
         f.input
             .openxr
@@ -410,7 +414,7 @@ fn input_state_flow() {
             .get()
             .input_data
             .get_legacy_actions()
-            .is_none()
+            .is_some()
     );
 
     f.sync(vr::VRActiveActionSet_t {

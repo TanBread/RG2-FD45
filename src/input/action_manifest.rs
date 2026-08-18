@@ -48,15 +48,14 @@ impl<C: openxr_data::Compositor> Input<C> {
                 }
             }
             None => {
-                if let Some(loaded) = session_data.input_data.actions.get() {
-                    error!(
-                        "{} actions are already loaded!",
-                        if matches!(loaded, super::LoadedActions::Legacy(_)) {
-                            "Legacy"
-                        } else {
-                            "Manifest"
-                        }
-                    );
+                // Note: legacy actions being already attached is no longer an error here --
+                // they can coexist with a manifest (see get_or_create_legacy_actions below).
+                // A manifest specifically already being loaded with no `loaded_actions_path`
+                // set would mean this function's own invariant (always set the path before
+                // storing manifest actions, below) was violated somewhere -- still worth
+                // catching.
+                if session_data.input_data.actions.get().is_some() {
+                    error!("Manifest actions are already loaded!");
                     return Err(vr::EVRInputError::MismatchedActionManifest);
                 }
                 self.loaded_actions_path
@@ -158,6 +157,18 @@ impl<C: openxr_data::Compositor> Input<C> {
             ..
         } = binding_context;
 
+        // Fold the legacy action set into this SAME attach call: xrAttachSessionActionSets is
+        // call-once per session, so this is the only chance to have both live together. This
+        // is what keeps GetControllerState/GetControllerStateWithPose working for titles that
+        // load a manifest but still poll legacy state per-frame for some/all of their input
+        // (e.g. a defensively-registered stub manifest alongside real hellovr-style legacy
+        // polling) -- see get_or_create_legacy_actions and get_legacy_controller_state.
+        // Idempotent: if legacy was already attached in an EARLIER session generation (a game
+        // used legacy first, then called SetActionManifestPath), SetActionManifestPath already
+        // forced a session restart before calling us, so there's nothing stale to carry over
+        // here -- this always creates a fresh one for the new session.
+        let legacy = self.get_or_create_legacy_actions(&session_data.input_data);
+
         let xr_sets: Vec<_> = sets
             .values()
             .chain([
@@ -165,14 +176,20 @@ impl<C: openxr_data::Compositor> Input<C> {
                 &info_set,
                 &haptic_set,
                 &skeletal_input.set,
+                &legacy.set,
             ])
             .collect();
         session_data.session.attach_action_sets(&xr_sets).unwrap();
 
-        // Try forcing an interaction profile now
+        // Try forcing an interaction profile now; also do the legacy set's first sync here
+        // rather than waiting for the next frame_start_update, so legacy state is valid the
+        // instant a game calls GetControllerState even before its first WaitGetPoses.
         session_data
             .session
-            .sync_actions(&[xr::ActiveActionSet::new(&info_set)])
+            .sync_actions(&[
+                xr::ActiveActionSet::new(&info_set),
+                xr::ActiveActionSet::new(&legacy.set),
+            ])
             .unwrap();
 
         // Transform actions and sets into maps
@@ -242,7 +259,7 @@ impl<C: openxr_data::Compositor> Input<C> {
         session_data
             .input_data
             .actions
-            .set(super::LoadedActions::Manifest(loaded))
+            .set(loaded)
             .unwrap_or_else(|_| unreachable!());
         Ok(())
     }

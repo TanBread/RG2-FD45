@@ -209,9 +209,7 @@ impl<C: openxr_data::Compositor> Input<C> {
         }
 
         let session = self.openxr.session_data.get();
-        let LoadedActions::Manifest(loaded_actions) = session.input_data.actions.get()? else {
-            return None;
-        };
+        let loaded_actions = session.input_data.actions.get()?;
 
         let interaction_profile = session
             .session
@@ -246,7 +244,15 @@ impl<C: openxr_data::Compositor> Input<C> {
 
 #[derive(Default)]
 pub struct InputSessionData {
-    actions: OnceLock<LoadedActions>,
+    // NOTE: these two used to be a single `OnceLock<LoadedActions>` enum (Legacy XOR
+    // Manifest), which was *why* GetControllerState went permanently dead the moment a game
+    // loaded an action manifest -- there was structurally nowhere to keep serving legacy
+    // state from once the slot held a Manifest. They're independent now: a session can (and,
+    // once frame_start_update or load_action_manifest has run once, always does) have both
+    // attached and synced simultaneously, so legacy polling keeps working for titles that mix
+    // both APIs. See action_manifest::load_action_manifest and legacy::get_or_create_legacy_actions.
+    actions: OnceLock<ManifestLoadedActions>,
+    legacy_actions: OnceLock<LegacyActionData>,
     estimated_skeleton_actions: OnceLock<SkeletalInputActionData>,
     pose_data: OnceLock<PoseData>,
     devices: RwLock<TrackedDeviceList>,
@@ -255,17 +261,11 @@ pub struct InputSessionData {
 impl InputSessionData {
     #[inline]
     fn get_loaded_actions(&self) -> Option<&ManifestLoadedActions> {
-        match self.actions.get()? {
-            LoadedActions::Manifest(m) => Some(m),
-            _ => None,
-        }
+        self.actions.get()
     }
     #[inline]
     fn get_legacy_actions(&self) -> Option<&LegacyActionData> {
-        match self.actions.get()? {
-            LoadedActions::Legacy(l) => Some(l),
-            _ => None,
-        }
+        self.legacy_actions.get()
     }
 
     pub(crate) fn interaction_profile_changed(&self) {
@@ -374,13 +374,17 @@ impl<C: openxr_data::Compositor> vr::IVRInput011_Interface for Input<C> {
         vr::EVRInputError::None
     }
     fn IsUsingLegacyInput(&self) -> bool {
+        // Legacy actions are now always attached+synced once the session's first frame has
+        // run, manifest or not (see InputSessionData's doc comment), so `get_legacy_actions`
+        // is no longer a reliable signal here. What actually matters per the OpenVR contract
+        // is whether the game has loaded an action manifest at all.
         return self
             .openxr
             .session_data
             .get()
             .input_data
-            .get_legacy_actions()
-            .is_some();
+            .get_loaded_actions()
+            .is_none();
     }
     fn GetComponentStateForBinding(
         &self,
@@ -1497,6 +1501,25 @@ impl<C: openxr_data::Compositor> Input<C> {
                     .sync_actions(&[xr::ActiveActionSet::new(&loaded.info_set)])
                     .unwrap();
             }
+            drop(devices);
+
+            // A manifest is loaded, but keep the legacy action set alive and synced too: some
+            // titles mix both APIs (call SetActionManifestPath defensively but still poll
+            // GetControllerState per-frame for the buttons they actually care about -- see
+            // docs on load_action_manifest's legacy-set attach). load_action_manifest
+            // guarantees the legacy set exists by the time we get here, so this is normally
+            // always `Some`; the `if let` is just defensive. Cheap: one extra sync_actions
+            // call per frame for titles that never touch the legacy API at all.
+            if let Some(legacy) = input_data.get_legacy_actions() {
+                data.session
+                    .sync_actions(&[xr::ActiveActionSet::new(&legacy.set)])
+                    .unwrap();
+                self.legacy_state.on_action_sync();
+            }
+            drop(data);
+            // Keep the recenter shortcut working regardless of whether the game is using the
+            // legacy API, the modern one, or both.
+            self.check_system_recenter_hold();
             return;
         }
         drop(devices);
@@ -1613,11 +1636,6 @@ impl<C: openxr_data::Compositor> Input<C> {
             false
         }
     }
-}
-
-enum LoadedActions {
-    Legacy(LegacyActionData),
-    Manifest(ManifestLoadedActions),
 }
 
 struct ManifestLoadedActions {
