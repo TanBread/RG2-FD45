@@ -10,7 +10,7 @@ use log::{debug, error, trace, warn};
 use openvr as vr;
 use openxr as xr;
 use std::ffi::{CStr, CString};
-use std::sync::{Arc, Mutex};
+use std::sync::{atomic::Ordering, Arc, Mutex};
 
 #[derive(Copy, Clone)]
 pub struct ViewData {
@@ -326,13 +326,22 @@ impl vr::IVRSystem026_Interface for System {
         false
     }
     fn ShouldApplicationPause(&self) -> bool {
-        false
+        // XR_EXT_user_presence backs this on runtimes that support it (Monado's WMR
+        // driver does, gated behind WMR_USER_PRESENCE=1 -- see patches/monado's
+        // wmr_hmd_update_inputs()). Without the extension, degrade to today's
+        // behavior: never pause, since we have no way to know whether the headset
+        // is being worn.
+        self.openxr.enabled_extensions.ext_user_presence
+            && !self.openxr.user_present.load(Ordering::Relaxed)
     }
     fn IsSteamVRDrawingControllers(&self) -> bool {
         todo!()
     }
     fn IsInputAvailable(&self) -> bool {
-        true
+        // Mirrors ShouldApplicationPause: input is considered available whenever the
+        // user is present, or unconditionally when we can't tell (extension unsupported).
+        !self.openxr.enabled_extensions.ext_user_presence
+            || self.openxr.user_present.load(Ordering::Relaxed)
     }
     fn GetControllerAxisTypeNameFromEnum(
         &self,
@@ -795,7 +804,22 @@ impl vr::IVRSystem026_Interface for System {
         device_index: vr::TrackedDeviceIndex_t,
     ) -> vr::EDeviceActivityLevel {
         match device_index {
-            vr::k_unTrackedDeviceIndex_Hmd => vr::EDeviceActivityLevel::UserInteraction,
+            vr::k_unTrackedDeviceIndex_Hmd => {
+                // Best-effort refinement using XR_EXT_user_presence: report Idle (no
+                // proximity/motion for the runtime-defined "a while") when the runtime
+                // has told us the headset isn't being worn, otherwise fall back to the
+                // previous unconditional UserInteraction. This is a coarse mapping --
+                // OpenVR's activity levels distinguish several idle/timeout states we
+                // have no XR-level equivalent for -- but it's strictly better than
+                // claiming interaction is happening while doffed.
+                if self.openxr.enabled_extensions.ext_user_presence
+                    && !self.openxr.user_present.load(Ordering::Relaxed)
+                {
+                    vr::EDeviceActivityLevel::Idle
+                } else {
+                    vr::EDeviceActivityLevel::UserInteraction
+                }
+            }
             x if self
                 .input
                 .get()

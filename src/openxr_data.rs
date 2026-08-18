@@ -10,7 +10,7 @@ use openxr as xr;
 use std::mem::ManuallyDrop;
 use std::sync::{
     RwLock,
-    atomic::{AtomicI64, Ordering},
+    atomic::{AtomicBool, AtomicI64, Ordering},
 };
 use std::time::Duration;
 
@@ -43,6 +43,17 @@ pub struct OpenXrData<C: Compositor> {
     pub display_time: AtomicXrTime,
     pub display_period_nanos: AtomicI64,
     pub enabled_extensions: xr::ExtensionSet,
+
+    /// Cached state from the last `XrEventDataUserPresenceChangedEXT` (see
+    /// `poll_events_impl`). Only meaningful when `enabled_extensions.ext_user_presence`
+    /// is set -- callers must check that first, since a runtime without the extension
+    /// will never send the event and this will just sit at its initial value forever.
+    /// Defaults to `true` (present/worn) so that IVRSystem::ShouldApplicationPause /
+    /// IsInputAvailable behave exactly like today's hardcoded stubs (never pause, always
+    /// available) until a real event says otherwise -- matches XR_EXT_user_presence's own
+    /// expectation that runtimes queue an initial event right after session creation, so
+    /// this placeholder should only be observable for a very short window.
+    pub user_present: AtomicBool,
 
     /// should only be externally accessed for testing
     pub(crate) input: Injected<crate::input::Input<C>>,
@@ -136,6 +147,7 @@ impl<C: Compositor> OpenXrData<C> {
             supported_exts.htc_vive_focus3_controller_interaction;
         exts.meta_touch_controller_plus = supported_exts.meta_touch_controller_plus;
         exts.fb_display_refresh_rate = supported_exts.fb_display_refresh_rate;
+        exts.ext_user_presence = supported_exts.ext_user_presence;
 
         // Extension that enables simple full body tracking support via generic tracked devices.
         // Available only in the Monado OpenXR runtime.
@@ -190,6 +202,7 @@ impl<C: Compositor> OpenXrData<C> {
             display_time: AtomicXrTime(display_time.into()), // This will get replaced on the first WaitGetPoses
             display_period_nanos: 11111111.into(), // This will get replaced on the first WaitGetPoses
             enabled_extensions: exts,
+            user_present: AtomicBool::new(true),
             input: injector.inject(),
             compositor: injector.inject(),
         })
@@ -216,6 +229,14 @@ impl<C: Compositor> OpenXrData<C> {
                     if let Some(input) = self.input.get() {
                         input.interaction_profile_changed(session_data);
                     }
+                }
+                xr::Event::UserPresenceChangedEXT(event) => {
+                    let present = event.is_user_present();
+                    info!(
+                        "XR_EXT_user_presence: user is now {}",
+                        if present { "PRESENT (worn)" } else { "NOT PRESENT (doffed)" }
+                    );
+                    self.user_present.store(present, Ordering::Relaxed);
                 }
                 _ => {
                     info!("unknown event");
