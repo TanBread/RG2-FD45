@@ -46,6 +46,7 @@ OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
 #include <basalt/utils/time_utils.hpp>
 
 #include <basalt/linearization/linearization_base.hpp>
+#include <basalt/utils/thread_name.h>
 #include <memory>
 #include <chrono>
 #include <cstdlib>
@@ -365,7 +366,10 @@ void SqrtKeypointVioEstimator<Scalar_>::initialize(const Eigen::Vector3d& bg_, c
     std::cout << "Finished VIOFilter " << std::endl;
   };
 
-  processing_thread = std::make_shared<std::thread>(proc_func);
+  processing_thread = std::make_shared<std::thread>([proc_func]() {
+    set_thread_name("bslt-vio");
+    proc_func();
+  });
 }
 
 template <class Scalar_>

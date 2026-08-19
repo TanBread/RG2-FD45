@@ -56,6 +56,7 @@ OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
 #include <basalt/calibration/calibration.hpp>
 #include <basalt/camera/stereographic_param.hpp>
 #include <basalt/utils/sophus_utils.hpp>
+#include <basalt/utils/thread_name.h>
 #include <vit_implementation_helper.hpp>
 #include "sophus/se3.hpp"
 
@@ -132,7 +133,14 @@ class OpticalFlowBase {
 
   virtual void processingLoop() = 0;
 
-  void start() { processing_thread.reset(new std::thread(&OpticalFlowBase::processingLoop, this)); }
+  void start() {
+    processing_thread.reset(new std::thread([this]() {
+      // Named so a scheduling audit can find the pipeline's most expensive stage by name
+      // instead of by guessing which unnamed thread it is (see thread_name.h).
+      set_thread_name("bslt-optflow");
+      processingLoop();
+    }));
+  }
 
   virtual inline void drain_input_queues() {
     while (!input_img_queue.empty()) {

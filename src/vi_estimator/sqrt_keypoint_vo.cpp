@@ -45,6 +45,7 @@ OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
 #include <vit_implementation_helper.hpp>
 
 #include <basalt/linearization/linearization_base.hpp>
+#include <basalt/utils/thread_name.h>
 
 #include <tbb/blocked_range.h>
 #include <tbb/parallel_for.h>
@@ -265,7 +266,10 @@ void SqrtKeypointVoEstimator<Scalar_>::initialize(const Eigen::Vector3d& bg, con
     std::cout << "Finished VIOFilter " << std::endl;
   };
 
-  processing_thread = std::make_shared<std::thread>(proc_func);
+  processing_thread = std::make_shared<std::thread>([proc_func]() {
+    set_thread_name("bslt-vo");
+    proc_func();
+  });
 }
 
 template <class Scalar_>
