@@ -57,6 +57,7 @@ OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
 #include <cstdio>
 #include <cstdlib>
 #include <chrono>
+#include <fstream>
 #include <memory>
 #include <string>
 #include <thread>
@@ -395,6 +396,26 @@ struct Tracker::Implementation {
     ASSERT(calib_data_ready.imu, "Missing IMU calibration");
     for (size_t i = 0; i < calib_data_ready.cam.size(); i++) {
       ASSERT(calib_data_ready.cam.at(i), "Missing cam%zu calibration", i);
+    }
+
+    // VIT_DUMP_CALIB=<path> (reverb-g2 patch 0013, 2026-08-27): write the exact calibration this
+    // tracker is about to run with -- cameras + IMU, already overwritten by whatever the host
+    // (Monado's WMR driver) pushed through add_*_calibration above -- as a Basalt calibration
+    // JSON, so `basalt_vio --cam-calib <path>` can replay an EUROC_RECORD dataset OFFLINE with
+    // the same numbers the live tracker used. No such export existed: the calibration only ever
+    // crossed the VIT interface at runtime. Same cereal archive print_calibration() uses;
+    // env-gated, default off, no other effect on the tracker.
+    if (const char *dump_path = std::getenv("VIT_DUMP_CALIB"); dump_path != nullptr && dump_path[0] != '\0') {
+      std::ofstream os(dump_path);
+      if (os) {
+        {
+          cereal::JSONOutputArchive ar(os);
+          ar(calib);
+        }  // archive destructor closes the JSON before the stream closes
+        cout << "VIT_DUMP_CALIB: wrote calibration to " << dump_path << "\n";
+      } else {
+        cout << "VIT_DUMP_CALIB: could not open " << dump_path << " for writing\n";
+      }
     }
 
     // NOTE: This factory also starts the optical flow
