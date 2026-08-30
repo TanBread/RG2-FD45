@@ -21,6 +21,7 @@ impl Chaperone {
 
 impl vr::IVRChaperone004_Interface for Chaperone {
     fn ResetZeroPose(&self, origin: vr::ETrackingUniverseOrigin) {
+        log::info!("game called IVRChaperone::ResetZeroPose({origin:?})");
         self.openxr.reset_tracking_space(origin);
     }
 

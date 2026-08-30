@@ -315,6 +315,7 @@ impl<C: Compositor> OpenXrData<C> {
 
     pub fn reset_tracking_space(&self, origin: vr::ETrackingUniverseOrigin) {
         let mut guard = self.session_data.0.write().unwrap();
+        let game_universe = guard.current_origin;
         let SessionData {
             session,
             view_space,
@@ -382,6 +383,19 @@ impl<C: Compositor> OpenXrData<C> {
                     },
                 )
                 .unwrap();
+            // 2026-08-30 diagnostics (3dof booth button: the fire logs but the cockpit stays
+            // turned): what the reset actually did, from the runtime's point of view.
+            if let Ok(after) = view_space.locate(&*adjusted_space, self.display_time.get()) {
+                let q = after.pose.orientation;
+                let yaw_after = Quat::from_xyzw(q.x, q.y, q.z, q.w)
+                    .to_euler(glam::EulerRot::YXZ).0.to_degrees();
+                let yaw_before = Quat::from_xyzw(orientation.x, orientation.y, orientation.z, orientation.w)
+                    .to_euler(glam::EulerRot::YXZ).0.to_degrees();
+                info!(
+                    "recenter {ty:?}: head yaw {yaw_before:.1} deg in the reference space -> {yaw_after:.1} deg in the new adjusted space; anchor pos ({:.2}, {:.2}, {:.2}); game universe {game_universe:?}",
+                    position.x, position.y, position.z
+                );
+            }
         };
 
         match origin {
@@ -419,6 +433,40 @@ impl<C: Compositor> OpenXrData<C> {
     /// XR_EXT_user_presence enabled, a doffed headset ignores the trigger; and
     /// reset_tracking_space now refuses an invalid head pose. Must be called with no
     /// session_data guard held: reset_tracking_space takes the write lock.
+    /// 2026-08-30 diagnostics (opt-in: XRIZER_LOG_SERVED_YAW=1): the head yaw the game is being
+    /// served, once a second, in the universe it selected and in both raw reference spaces.
+    /// Called from WaitGetPoses. Found the 3dof yaw swings of docs/80 (2026-08-30 entry).
+    pub fn log_served_yaw(&self) {
+        use std::sync::atomic::{AtomicU32, Ordering};
+        use std::sync::OnceLock;
+        static ENABLED: OnceLock<bool> = OnceLock::new();
+        if !*ENABLED.get_or_init(|| std::env::var_os("XRIZER_LOG_SERVED_YAW").is_some()) {
+            return;
+        }
+        static N: AtomicU32 = AtomicU32::new(0);
+        if N.fetch_add(1, Ordering::Relaxed) % 90 != 0 {
+            return;
+        }
+        let d = self.session_data.get();
+        let t = self.display_time.get();
+        let yaw = |space: &xr::Space| -> String {
+            match d.view_space.locate(space, t) {
+                Ok(l) => {
+                    let q = l.pose.orientation;
+                    format!("{:.1}", Quat::from_xyzw(q.x, q.y, q.z, q.w).to_euler(glam::EulerRot::YXZ).0.to_degrees())
+                }
+                Err(e) => format!("err {e:?}"),
+            }
+        };
+        info!(
+            "served-yaw: universe {:?}: adjusted {} deg | raw STAGE {} LOCAL {} deg",
+            d.current_origin,
+            yaw(d.tracking_space()),
+            yaw(&d.stage_space_reference),
+            yaw(&d.local_space_reference)
+        );
+    }
+
     pub fn poll_recenter_trigger(&self) {
         use std::sync::atomic::AtomicU64;
         // 0009: a donning recentre that has come due fires here, on the same frame path and

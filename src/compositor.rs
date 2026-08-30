@@ -1158,6 +1158,7 @@ impl vr::IVRCompositor029_Interface for Compositor {
         // 0008: external recenter trigger, polled here so it works for every title (Input is
         // only constructed once a game asks for IVRInput). No session_data guard is held here.
         self.openxr.poll_recenter_trigger();
+        self.openxr.log_served_yaw();
         if let Some(input) = self.input.get() {
             input.frame_start_update();
         }
@@ -1175,6 +1176,7 @@ impl vr::IVRCompositor029_Interface for Compositor {
     }
 
     fn SetTrackingSpace(&self, origin: vr::ETrackingUniverseOrigin) {
+        log::info!("game called IVRCompositor::SetTrackingSpace({origin:?})");
         self.openxr.set_tracking_space(origin);
     }
 }
