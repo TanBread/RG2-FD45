@@ -373,7 +373,9 @@ const char* HelpLine() {
            "enter recenter   n next   p previous   q quit "
            "(WMR controller: trigger pause, stick X seek, stick Y zoom, grip recenter, "
            "A/B (right) brightness, Y (left) next, X (left) previous, "
-           "hold Menu ~1.5s to quit)";
+           "hold Menu ~1.5s to quit) "
+           "(Xbox controller, optional: A pause, Start recenter, RB next, LB previous, "
+           "hold Guide ~1.5s to quit)";
 }
 
 }  // namespace PlayerControl
