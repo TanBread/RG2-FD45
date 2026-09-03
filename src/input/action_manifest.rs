@@ -7,8 +7,9 @@ pub(super) use bindings::{ClickThresholdParams, GrabParameters};
 
 use crate::input::InteractionProfile;
 use crate::input::action_manifest::context::BindingsLoadContext;
+use crate::input::legacy::LegacyActionData;
 use crate::input::profiles::LegalPathsT;
-use crate::input::{ActionKey, Input, profiles::RunWithProfile, skeletal::SkeletalInputActionData};
+use crate::input::{ActionKey, Input, PoseData, profiles::RunWithProfile, skeletal::SkeletalInputActionData};
 use crate::openxr_data::{self, Hand, SessionData};
 use log::{debug, error, info, warn};
 use openvr as vr;
@@ -49,7 +50,7 @@ impl<C: openxr_data::Compositor> Input<C> {
             }
             None => {
                 // Note: legacy actions being already attached is no longer an error here --
-                // they can coexist with a manifest (see get_or_create_legacy_actions below).
+                // they can coexist with a manifest (see get_or_create_legacy_action_data below).
                 // A manifest specifically already being loaded with no `loaded_actions_path`
                 // set would mean this function's own invariant (always set the path before
                 // storing manifest actions, below) was violated somewhere -- still worth
@@ -134,19 +135,41 @@ impl<C: openxr_data::Compositor> Input<C> {
             )
             .unwrap();
 
+        // Legacy action data (menu/trigger/squeeze/xy/the dedicated recenter-hold action/etc)
+        // is needed BEFORE we suggest any manifest bindings below, not after: a profile that
+        // both the manifest and legacy want bindings for must get exactly ONE
+        // suggest_interaction_profile_bindings call carrying the union of both, since a
+        // second call for the same profile REPLACES the first rather than merging with it
+        // (see get_or_create_legacy_action_data's doc comment -- this is the xrizer patch
+        // 0004 clobber this reordering fixes). Idempotent: if legacy was already attached in
+        // an EARLIER session generation (a game used legacy first, then called
+        // SetActionManifestPath), SetActionManifestPath already forced a session restart
+        // before calling us, so there's nothing stale to carry over here -- this always
+        // creates a fresh one for the new session.
+        let legacy = self.get_or_create_legacy_action_data(&session_data.input_data);
+        let pose_data = session_data.input_data.pose_data.get().unwrap();
+
         let mut binding_context = context::BindingsLoadContext::new(
             &sets,
             actions,
-            &session_data.input_data.pose_data.get().unwrap().grip,
+            &pose_data.grip,
             &info_action,
             &haptic_action,
             skeletal_input,
         );
 
+        // Profiles load_bindings suggests bindings for below, with this session's legacy
+        // bindings folded into the SAME call (see load_bindings_for_profile) -- the
+        // suggest_legacy_bindings_except call further down must skip re-suggesting these.
+        let mut manifest_bound_profiles: HashSet<&'static str> = HashSet::new();
+
         self.load_bindings(
             manifest_path.parent().unwrap(),
             manifest.default_bindings,
             &mut binding_context,
+            legacy,
+            pose_data,
+            &mut manifest_bound_profiles,
         );
 
         let context::BindingsLoadContext {
@@ -162,17 +185,20 @@ impl<C: openxr_data::Compositor> Input<C> {
         // is what keeps GetControllerState/GetControllerStateWithPose working for titles that
         // load a manifest but still poll legacy state per-frame for some/all of their input
         // (e.g. a defensively-registered stub manifest alongside real hellovr-style legacy
-        // polling) -- see get_or_create_legacy_actions and get_legacy_controller_state.
-        // Idempotent: if legacy was already attached in an EARLIER session generation (a game
-        // used legacy first, then called SetActionManifestPath), SetActionManifestPath already
-        // forced a session restart before calling us, so there's nothing stale to carry over
-        // here -- this always creates a fresh one for the new session.
-        let legacy = self.get_or_create_legacy_actions(&session_data.input_data);
+        // polling) -- see get_or_create_legacy_action_data and get_legacy_controller_state.
+        //
+        // Suggest legacy-only bindings for every OTHER supported profile (Vive, Knuckles,
+        // SimpleController, ...) that the manifest above didn't already cover -- e.g. a game
+        // whose manifest only ships touch_controller bindings still gets legacy-only
+        // GetControllerState on a Vive wand. Profiles the manifest DID cover were already
+        // suggested, with legacy bindings merged in, by load_bindings_for_profile above; must
+        // NOT re-suggest those here, or this call would silently replace that merged one.
+        self.suggest_legacy_bindings_except(legacy, pose_data, &manifest_bound_profiles);
 
         let xr_sets: Vec<_> = sets
             .values()
             .chain([
-                &session_data.input_data.pose_data.get().unwrap().set,
+                &pose_data.set,
                 &info_set,
                 &haptic_set,
                 &skeletal_input.set,
@@ -271,6 +297,9 @@ impl<C: openxr_data::Compositor> Input<C> {
         parent_path: &Path,
         bindings: Vec<actions::DefaultBindings>,
         context: &mut context::BindingsLoadContext,
+        legacy: &LegacyActionData,
+        pose_data: &PoseData,
+        covered_profiles: &mut HashSet<&'static str>,
     ) {
         let mut it = bindings.into_iter().peekable();
         while let Some(actions::DefaultBindings {
@@ -314,20 +343,35 @@ impl<C: openxr_data::Compositor> Input<C> {
                     info!("Ignoring bindings for unknown profile {other}")
                 }
                 ref other => {
-                    let mut runner = Runner(self, context, bindings);
+                    let mut runner = Runner(
+                        self,
+                        context,
+                        bindings,
+                        legacy,
+                        pose_data,
+                        &mut *covered_profiles,
+                    );
                     other.run_for_profile(&mut runner);
 
                     // lifetime moment
-                    struct Runner<'a, 'b, 'c, C: openxr_data::Compositor>(
+                    struct Runner<'a, 'b, 'c, 'd, C: openxr_data::Compositor>(
                         &'a Input<C>,
                         &'b mut BindingsLoadContext<'c>,
                         bindings::Bindings,
+                        &'a LegacyActionData,
+                        &'a PoseData,
+                        &'d mut HashSet<&'static str>,
                     );
-                    impl<C: openxr_data::Compositor> RunWithProfile for Runner<'_, '_, '_, C> {
+                    impl<C: openxr_data::Compositor> RunWithProfile for Runner<'_, '_, '_, '_, C> {
                         fn run<P: super::InteractionProfile>(&mut self) {
                             if let Some(mut context) = self.1.for_profile::<C, P>(self.0) {
-                                self.0
-                                    .load_bindings_for_profile::<P>(&self.2.bindings, &mut context);
+                                self.0.load_bindings_for_profile::<P>(
+                                    &self.2.bindings,
+                                    &mut context,
+                                    self.3,
+                                    self.4,
+                                );
+                                self.5.insert(P::profile_path());
                             } else {
                                 warn!(
                                     "Couldn't create context for profile {}?",
@@ -349,6 +393,8 @@ impl<C: openxr_data::Compositor> Input<C> {
         &self,
         bindings: &HashMap<String, bindings::ActionSetBinding>,
         context: &mut context::BindingsProfileLoadContext<'_>,
+        legacy: &LegacyActionData,
+        pose_data: &PoseData,
     ) {
         info!("loading bindings for {}", P::profile_path());
 
@@ -399,7 +445,7 @@ impl<C: openxr_data::Compositor> Input<C> {
             .trigger_click
             .first()
             .unwrap_or_else(|| panic!("Missing trigger_click binding for {}", P::profile_path()));
-        let bindings: Vec<xr::Binding<'_>> = context
+        let mut bindings: Vec<xr::Binding<'_>> = context
             .bindings
             .iter()
             .map(|(name, path)| {
@@ -436,6 +482,18 @@ impl<C: openxr_data::Compositor> Input<C> {
             )
             .chain(skeletal_bindings.binding_iter(&context.skeletal_input.actions))
             .collect();
+
+        // Fold this profile's legacy-action bindings (app_menu, trigger_click,
+        // system_recenter, xy, haptic, grip pose, ...) into this SAME suggest call, rather
+        // than leaving them to a second, separate suggest_interaction_profile_bindings call
+        // for this profile later (suggest_legacy_bindings_except, called from
+        // load_action_manifest right after load_bindings returns, explicitly skips any
+        // profile already covered here for exactly this reason). A second call for the same
+        // profile REPLACES this one instead of merging with it -- that clobber is the xrizer
+        // patch 0004 regression: every manifest action ended up with zero bound sources
+        // because the legacy-only suggest used to run, for every profile, right after this
+        // one returned.
+        bindings.extend(self.legacy_bindings_for_profile::<P>(legacy, pose_data));
 
         self.openxr
             .instance

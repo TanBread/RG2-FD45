@@ -6,6 +6,7 @@ use crate::{
 use log::{debug, info, trace, warn};
 use openvr as vr;
 use openxr as xr;
+use std::collections::HashSet;
 use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 use std::time::Instant;
 
@@ -44,8 +45,9 @@ macro_rules! button_mask_from_ids {
 }
 
 impl<C: openxr_data::Compositor> Input<C> {
-    /// Returns this session's legacy action data, creating it (and suggesting its interaction
-    /// profile bindings) if it doesn't exist yet. Does NOT attach or sync it -- the caller is
+    /// Returns this session's legacy action data, creating it if it doesn't exist yet. Does
+    /// NOT suggest interaction profile bindings, attach, or sync it -- see
+    /// `suggest_legacy_bindings_except` below for suggesting bindings; the caller is
     /// responsible for including `.set` in its own `attach_action_sets`/`sync_actions` calls,
     /// since `xrAttachSessionActionSets` is call-once per session and callers of this function
     /// (`setup_legacy_actions` below, and `action_manifest::load_action_manifest`) each need
@@ -57,71 +59,132 @@ impl<C: openxr_data::Compositor> Input<C> {
     /// manifest was loaded. Now load_action_manifest calls this too, so the legacy set exists
     /// and is attached+synced (see frame_start_update and get_legacy_controller_state)
     /// regardless of whether a manifest is also loaded.
-    pub(super) fn get_or_create_legacy_actions<'a>(
+    ///
+    /// Split from suggesting interaction-profile bindings (unlike the single get-or-suggest
+    /// function this used to be) so `load_action_manifest` can create this data BEFORE
+    /// suggesting bindings for the manifest's own profiles, then fold that SAME profile's
+    /// legacy bindings into ONE suggest call instead of a second, separate one -- see
+    /// `legacy_bindings_for_profile` and `suggest_legacy_bindings_except` below, and
+    /// `action_manifest::load_bindings_for_profile`. `xrSuggestInteractionProfileBindings`
+    /// REPLACES the runtime's stored bindings for a given interaction profile rather than
+    /// merging with an earlier call for that same profile, so two calls for the same profile
+    /// clobber instead of accumulating -- this was the root cause of xrizer patch 0004's
+    /// manifest-actions-dead-on-arrival regression (see docs/89 in the reverb-g2 project): the
+    /// legacy-only suggest that used to happen unconditionally here, for every profile,
+    /// always ran AFTER the manifest's own suggest, silently discarding it.
+    pub(super) fn get_or_create_legacy_action_data<'a>(
         &self,
         input_data: &'a super::InputSessionData,
     ) -> &'a LegacyActionData {
-        let pose_data = input_data.pose_data.get().unwrap();
         input_data.legacy_actions.get_or_init(|| {
             // LegacyActionData::new logs "creating legacy actions" itself.
-            let legacy = LegacyActionData::new(
+            LegacyActionData::new(
                 &self.openxr.instance,
                 self.subaction_paths.left,
                 self.subaction_paths.right,
-            );
-
-            profiles::run_for_all_profiles(&mut Runner {
-                openxr: &self.openxr,
-                pose_data,
-                legacy: &legacy,
-            });
-
-            struct Runner<'a, C: openxr_data::Compositor> {
-                openxr: &'a super::OpenXrData<C>,
-                pose_data: &'a PoseData,
-                legacy: &'a LegacyActionData,
-            }
-
-            impl<C: openxr_data::Compositor> RunWithProfile for Runner<'_, C> {
-                fn run<P: super::InteractionProfile>(&mut self) {
-                    if !P::has_required_extensions(&self.openxr.enabled_extensions) {
-                        return;
-                    }
-
-                    let conv = super::profiles::InputToXrPath::new(&self.openxr.instance);
-                    let bindings = P::legacy_bindings(&conv);
-                    self.openxr
-                        .instance
-                        .suggest_interaction_profile_bindings(
-                            self.openxr
-                                .instance
-                                .string_to_path(P::profile_path())
-                                .unwrap(),
-                            &bindings
-                                .into_iter(&self.legacy.actions, self.pose_data)
-                                .collect::<Vec<_>>(),
-                        )
-                        .unwrap();
-                }
-            }
-
-            legacy
+            )
         })
+    }
+
+    /// Returns this profile's legacy bindings (menu/trigger/squeeze/xy/the dedicated
+    /// recenter-hold action/etc, plus the grip pose and haptic bindings), for the caller to
+    /// fold into a single `suggest_interaction_profile_bindings` call alongside any manifest
+    /// bindings for the SAME profile -- see `action_manifest::load_bindings_for_profile`. Does
+    /// NOT suggest anything itself.
+    pub(super) fn legacy_bindings_for_profile<'a, P: super::InteractionProfile>(
+        &self,
+        legacy: &'a LegacyActionData,
+        pose_data: &'a PoseData,
+    ) -> Vec<xr::Binding<'a>> {
+        let conv = super::profiles::InputToXrPath::new(&self.openxr.instance);
+        P::legacy_bindings(&conv)
+            .into_iter(&legacy.actions, pose_data)
+            .collect()
+    }
+
+    /// Suggests this session's legacy-only bindings for every interaction profile xrizer
+    /// supports, EXCEPT the profiles named in `already_bound`. Use this for whichever
+    /// profiles the caller has NOT already suggested bindings for via some other, merged call
+    /// (see `legacy_bindings_for_profile` above) -- e.g. `load_action_manifest` passes the set
+    /// of profiles its own manifest just suggested bindings for, so a Vive/Knuckles/etc. wand
+    /// connected alongside a Touch-only manifest still gets working legacy
+    /// `GetControllerState`, while Touch itself is skipped here because its legacy bindings
+    /// were already folded into the manifest's own suggest call for it.
+    /// `setup_legacy_actions` (the no-manifest-ever path) passes an empty set, suggesting
+    /// legacy bindings for every supported profile, same as before this function was split
+    /// out of the old `get_or_create_legacy_actions`.
+    ///
+    /// Calling this for a profile in `already_bound` would silently REPLACE (not merge with)
+    /// that earlier suggest call -- see `get_or_create_legacy_action_data`'s doc comment.
+    pub(super) fn suggest_legacy_bindings_except(
+        &self,
+        legacy: &LegacyActionData,
+        pose_data: &PoseData,
+        already_bound: &HashSet<&'static str>,
+    ) {
+        profiles::run_for_all_profiles(&mut Runner {
+            openxr: &self.openxr,
+            pose_data,
+            legacy,
+            already_bound,
+        });
+
+        struct Runner<'a, C: openxr_data::Compositor> {
+            openxr: &'a super::OpenXrData<C>,
+            pose_data: &'a PoseData,
+            legacy: &'a LegacyActionData,
+            already_bound: &'a HashSet<&'static str>,
+        }
+
+        impl<C: openxr_data::Compositor> RunWithProfile for Runner<'_, C> {
+            fn run<P: super::InteractionProfile>(&mut self) {
+                if !P::has_required_extensions(&self.openxr.enabled_extensions) {
+                    return;
+                }
+                if self.already_bound.contains(P::profile_path()) {
+                    debug!(
+                        "skipping legacy-only suggest for {} -- already suggested alongside manifest bindings",
+                        P::profile_path()
+                    );
+                    return;
+                }
+
+                let conv = super::profiles::InputToXrPath::new(&self.openxr.instance);
+                let bindings = P::legacy_bindings(&conv);
+                self.openxr
+                    .instance
+                    .suggest_interaction_profile_bindings(
+                        self.openxr
+                            .instance
+                            .string_to_path(P::profile_path())
+                            .unwrap(),
+                        &bindings
+                            .into_iter(&self.legacy.actions, self.pose_data)
+                            .collect::<Vec<_>>(),
+                    )
+                    .unwrap();
+            }
+        }
     }
 
     /// Sets up legacy actions as the ONLY thing attached to the session (the no-manifest-ever
     /// path -- see frame_start_update's `None` branch). Titles that later load a manifest via
     /// SetActionManifestPath force a session restart specifically because this already did a
     /// call-once `attach_action_sets`; the restarted session's legacy set is then created fresh
-    /// (via get_or_create_legacy_actions above) as part of THAT attach call instead, so it
+    /// (via get_or_create_legacy_action_data above) as part of THAT attach call instead, so it
     /// isn't dropped.
     pub fn setup_legacy_actions(&self) {
         let session_data = self.openxr.session_data.get();
         let session = &session_data.session;
         let input_data = &session_data.input_data;
 
-        let legacy = self.get_or_create_legacy_actions(input_data);
-        let pose_set = &input_data.pose_data.get().unwrap().set;
+        let legacy = self.get_or_create_legacy_action_data(input_data);
+        let pose_data = input_data.pose_data.get().unwrap();
+        // No manifest exists on this path, so there's nothing to skip -- suggest legacy
+        // bindings for every supported profile, same as get_or_create_legacy_actions used to
+        // do in one shot before it was split.
+        self.suggest_legacy_bindings_except(legacy, pose_data, &HashSet::new());
+        let pose_set = &pose_data.set;
 
         session
             .attach_action_sets(&[&legacy.set, pose_set])

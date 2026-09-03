@@ -268,7 +268,7 @@ pub struct InputSessionData {
     // state from once the slot held a Manifest. They're independent now: a session can (and,
     // once frame_start_update or load_action_manifest has run once, always does) have both
     // attached and synced simultaneously, so legacy polling keeps working for titles that mix
-    // both APIs. See action_manifest::load_action_manifest and legacy::get_or_create_legacy_actions.
+    // both APIs. See action_manifest::load_action_manifest and legacy::get_or_create_legacy_action_data.
     actions: OnceLock<ManifestLoadedActions>,
     legacy_actions: OnceLock<LegacyActionData>,
     estimated_skeleton_actions: OnceLock<SkeletalInputActionData>,
