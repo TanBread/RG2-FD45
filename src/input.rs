@@ -371,6 +371,39 @@ macro_rules! get_subaction_path {
     };
 }
 
+// Instrumentation (2026-09-02, Aircar dead-action-state investigation, see
+// docs/89-aircar-vr-controller-investigation.md section 14): logs the exact profile-bound
+// state xrizer holds for both hands (TrackedDevice::profile_path/connected, populated by
+// interaction_profile_changed()) plus the session identity/state, immediately before
+// GetDigitalActionData/GetAnalogActionData ask the runtime for is_active below. This is *not*
+// a fix -- the interaction-profile-changed-event hypothesis it was chasing was already refuted
+// by reading openxr-rs and Monado in full -- it exists so a live capture can be grepped for
+// exactly what xrizer believed about profile binding on the same line as (and immediately
+// before) the DEBUGBOOL/DEBUGVEC1 is_active result that call produces, closing the one gap
+// neither the primary trace nor its adversarial check could check without a live wearer: is
+// this a binding-resolution miss (cache->input_count==0 on Monado's side) that happens to
+// correlate with a specific profile_path/connected combination here.
+macro_rules! log_profile_snapshot {
+    ($self:expr, $session_data:expr, $handle:expr, $kind:expr) => {
+        {
+            let devices = $session_data.input_data.devices.read().unwrap();
+            let left = devices.get_controller(Hand::Left);
+            let right = devices.get_controller(Hand::Right);
+            debug!(
+                "DEBUGPROFILE({}) handle={} session={:?} session_state={:?} left_profile={:?} left_connected={:?} right_profile={:?} right_connected={:?}",
+                $kind,
+                $handle,
+                $session_data.session.as_raw(),
+                $session_data.state,
+                left.map(|d| d.profile_path),
+                left.map(|d| d.connected),
+                right.map(|d| d.profile_path),
+                right.map(|d| d.connected),
+            );
+        }
+    };
+}
+
 impl<C: openxr_data::Compositor> vr::IVRInput011_Interface for Input<C> {
     fn GetBindingVariant(
         &self,
@@ -907,11 +940,28 @@ impl<C: openxr_data::Compositor> vr::IVRInput011_Interface for Input<C> {
         let mut out = WriteOnDrop::new(action_data);
         get_action_from_handle!(self, handle, session_data, action, loaded);
         let subaction_path = get_subaction_path!(self, restrict_to_device, action_data);
+        log_profile_snapshot!(self, session_data, handle, "analog");
 
         let mut active_hand = restrict_to_device;
         let (state, delta) = match action {
             ActionData::Vector1 { action, last_value } => {
                 let mut state = action.state(&session_data.session, subaction_path).unwrap();
+
+                debug!(
+                    "DEBUGVEC1 handle={handle} restrict_to_device={restrict_to_device} is_active={} current_state={}",
+                    state.is_active, state.current_state
+                );
+                {
+                    let right_path = self.get_subaction_path(crate::openxr_data::Hand::Right);
+                    let left_path = self.get_subaction_path(crate::openxr_data::Hand::Left);
+                    let right_state = action.state(&session_data.session, right_path).unwrap();
+                    let left_state = action.state(&session_data.session, left_path).unwrap();
+                    debug!(
+                        "DEBUGVEC1EXPLICIT handle={handle} right_active={} right_state={} left_active={} left_state={}",
+                        right_state.is_active, right_state.current_state,
+                        left_state.is_active, left_state.current_state
+                    );
+                }
 
                 // It's generally not clear how SteamVR handles float actions with multiple bindings;
                 //   so emulate OpenXR, which takes maximum among active actions
@@ -994,8 +1044,25 @@ impl<C: openxr_data::Compositor> vr::IVRInput011_Interface for Input<C> {
         let ActionData::Bool(action) = &action else {
             return vr::EVRInputError::WrongType;
         };
+        log_profile_snapshot!(self, session_data, handle, "bool");
 
         let mut state = action.state(&session_data.session, subaction_path).unwrap();
+
+        debug!(
+            "DEBUGBOOL handle={handle} restrict_to_device={restrict_to_device} is_active={} current_state={} changed={}",
+            state.is_active, state.current_state, state.changed_since_last_sync
+        );
+        {
+            let right_path = self.get_subaction_path(crate::openxr_data::Hand::Right);
+            let left_path = self.get_subaction_path(crate::openxr_data::Hand::Left);
+            let right_state = action.state(&session_data.session, right_path).unwrap();
+            let left_state = action.state(&session_data.session, left_path).unwrap();
+            debug!(
+                "DEBUGBOOLEXPLICIT handle={handle} right_active={} right_state={} left_active={} left_state={}",
+                right_state.is_active, right_state.current_state,
+                left_state.is_active, left_state.current_state
+            );
+        }
 
         let mut active_hand = restrict_to_device;
         if let Some((binding_state, binding_source)) =
@@ -1006,6 +1073,11 @@ impl<C: openxr_data::Compositor> vr::IVRInput011_Interface for Input<C> {
             state = binding_state;
             active_hand = binding_source;
         }
+
+        debug!(
+            "DEBUGBOOLFINAL handle={handle} is_active={} current_state={} activeOrigin={active_hand}",
+            state.is_active, state.current_state
+        );
 
         *out.value = vr::InputDigitalActionData_t {
             bActive: state.is_active,
@@ -1477,12 +1549,14 @@ impl<C: openxr_data::Compositor> Input<C> {
             session_data.input_data.interaction_profile_changed();
 
             info!(
-                "{} interaction profile changed: {}",
+                "{} interaction profile changed: {} (session={:?} session_state={:?})",
                 self.openxr
                     .instance
                     .path_to_string(self.get_subaction_path(hand))
                     .unwrap(),
-                profile_name
+                profile_name,
+                session_data.session.as_raw(),
+                session_data.state,
             )
         }
 

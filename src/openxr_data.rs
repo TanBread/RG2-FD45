@@ -234,7 +234,30 @@ impl<C: Compositor> OpenXrData<C> {
                     state = Some(event.state());
                     info!("OpenXR session state changed: {:?}", event.state());
                 }
-                xr::Event::InteractionProfileChanged(_) => {
+                xr::Event::InteractionProfileChanged(event) => {
+                    // Instrumentation (2026-09-02, Aircar dead-action-state investigation,
+                    // see docs/89-aircar-vr-controller-investigation.md section 14): logs the
+                    // session this event actually names (straight off the raw
+                    // XrEventDataInteractionProfileChanged, via event.session()) next to
+                    // whichever session poll_events_impl currently considers "current"
+                    // (session_data.session, passed in by poll_events()'s caller). The
+                    // hypothesis this was added to test -- that the event could fire for one
+                    // session generation while GetActionState keeps reading from a different,
+                    // now-stale one -- was already refuted by reading openxr-rs and Monado in
+                    // full (neither gates is_active on any cached event; both recompute it
+                    // live on every call). This log stays as a live tripwire: if
+                    // event_session and current_session ever print different values in a
+                    // captured run, that IS a genuine session-identity bug, caught directly
+                    // instead of inferred.
+                    let event_session = event.session();
+                    let current_session = session_data.session.as_raw();
+                    info!(
+                        "XR_TYPE_EVENT_DATA_INTERACTION_PROFILE_CHANGED polled: event_session={:?} current_session={:?} same_session={} session_state={:?}",
+                        event_session,
+                        current_session,
+                        event_session == current_session,
+                        session_data.state,
+                    );
                     if let Some(input) = self.input.get() {
                         input.interaction_profile_changed(session_data);
                     }
