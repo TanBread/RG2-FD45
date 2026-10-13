@@ -1774,11 +1774,19 @@ predict_pose(TrackerSlam &t, timepoint_ns when_ns, struct xrt_space_relation *ou
 	// pivot is ~fixed in world during a head turn, so the eye's world position at the PREDICTED
 	// orientation is anchor_pos + (R_pred - R_anchor)*arm. Only meaningful when position is
 	// frozen (otherwise it stacks on the velocity extrapolation). Length swept live via the env
-	// (mm); direction is a forward-dominant up+forward eye offset (OpenXR -Z fwd/+Y up) so a
-	// yaw about the neck swings the eye horizontally -- the dominant failing axis.
+	// (mm); direction is a forward-dominant up+forward eye offset, (0, 0.6, -0.8) in OpenXR
+	// (-Z fwd/+Y up), so a yaw about the neck swings the eye horizontally -- the dominant
+	// failing axis.
+	//
+	// The arm must be written in Basalt's raw body frame, because these are Basalt's raw
+	// quaternions. wmr_hmd_correct_pose_from_basalt() negates the y and z of the orientation,
+	// which is a conjugation by a 180 deg X rotation: it changes the body frame as well as the
+	// world frame. The OpenXR arm (0, 0.6, -0.8) is therefore (0, -0.6, 0.8) here. Written as
+	// the OpenXR vector, the compensation came out exactly negated (eye behind and below the
+	// pivot); checked numerically against the correction code on random rotations.
 	if (t.pred_freeze_position && t.pred_neck_arm_mm != 0) {
 		float len_m = (float)t.pred_neck_arm_mm / 1000.0f;
-		xrt_vec3 arm{0.0f * len_m, 0.6f * len_m, -0.8f * len_m};  // unit dir (0,0.6,-0.8)
+		xrt_vec3 arm{0.0f * len_m, -0.6f * len_m, 0.8f * len_m}; // OpenXR (0,0.6,-0.8), raw frame
 		xrt_vec3 arm_anchor{}, arm_pred{};
 		math_quat_rotate_vec3(&rel.pose.orientation, &arm, &arm_anchor);
 		math_quat_rotate_vec3(&predicted_relation.pose.orientation, &arm, &arm_pred);
