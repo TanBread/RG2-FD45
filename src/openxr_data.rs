@@ -569,24 +569,33 @@ impl<C: Compositor> OpenXrData<C> {
     }
 
     pub fn get_refresh_rate(&self) -> f32 {
+        // Without XR_FB_display_refresh_rate, the rate comes from the display period that
+        // xrWaitFrame reports. It is a period: the rate is its inverse (this returned the
+        // period in seconds, so 90 Hz read as 0.011 and 1000.0 / rate as ~90000 ms). Before
+        // the first xrWaitFrame the period is 0; assume 90 Hz rather than return 0 or inf.
+        const ASSUMED_HZ: f32 = 90.0;
         let get_fallback_rate = || {
-            Duration::from_nanos(
+            let period = Duration::from_nanos(
                 self.display_period_nanos
                     .load(Ordering::Relaxed)
                     .try_into()
-                    .unwrap(),
+                    .unwrap_or(0),
             )
-            .as_secs_f32()
+            .as_secs_f32();
+            if period > 0.0 {
+                1.0 / period
+            } else {
+                ASSUMED_HZ
+            }
         };
         if !self.enabled_extensions.fb_display_refresh_rate {
             return get_fallback_rate();
         }
 
-        self.session_data
-            .get()
-            .session
-            .get_display_refresh_rate()
-            .unwrap_or_else(|_| get_fallback_rate())
+        match self.session_data.get().session.get_display_refresh_rate() {
+            Ok(rate) if rate.is_finite() && rate >= 1.0 => rate,
+            _ => get_fallback_rate(),
+        }
     }
 
     fn end_session(&self, session_data: &mut SessionData) {
