@@ -499,11 +499,18 @@ impl<C: openxr_data::Compositor> Input<C> {
 }
 
 fn recenter_hold_duration() -> std::time::Duration {
-    std::env::var("XRIZER_RECENTER_HOLD_SECS")
-        .ok()
-        .and_then(|s| s.parse::<f32>().ok())
-        .map(std::time::Duration::from_secs_f32)
-        .unwrap_or(std::time::Duration::from_secs(3))
+    // Parsed once. Duration::from_secs_f32 panics on a negative, NaN, infinite or huge value,
+    // and this runs every frame the menu button is held, so anything outside 0.1-60 s falls
+    // back to the 3 s default instead of aborting the game.
+    static HOLD: std::sync::OnceLock<std::time::Duration> = std::sync::OnceLock::new();
+    *HOLD.get_or_init(|| {
+        std::env::var("XRIZER_RECENTER_HOLD_SECS")
+            .ok()
+            .and_then(|s| s.trim().parse::<f32>().ok())
+            .filter(|secs| secs.is_finite() && (0.1..=60.0).contains(secs))
+            .and_then(|secs| std::time::Duration::try_from_secs_f32(secs).ok())
+            .unwrap_or(std::time::Duration::from_secs(3))
+    })
 }
 
 mod marker {
