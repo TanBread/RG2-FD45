@@ -2556,15 +2556,27 @@ wmr_hmd_update_inputs(struct xrt_device *xdev)
 		 * channel went quiet, because T224 measured the companion surviving only ~1-3
 		 * minutes per session on degraded hardware -- long enough to look healthy at launch
 		 * and be gone by the time anyone tests the feature.
+		 *
+		 * The proximity message is sent on change, so silence alone does not mean the
+		 * channel died: a headset that simply stays on (or off) is silent too. The notice
+		 * says so, and leaves the diagnosis to the companion's own read-error log.
+		 *
+		 * The constant is computed in 64 bits: 30 * U_TIME_1S_IN_NS in int overflows, and
+		 * the wrapped value made the threshold ~1.8e19 ns, so this notice never fired.
 		 */
-		const uint64_t PRESENCE_STALE_NS = 30 * U_TIME_1S_IN_NS;
+		const uint64_t PRESENCE_STALE_NS = 30 * (uint64_t)U_TIME_1S_IN_NS;
+		if (wh->presence.last_update_ns != wh->presence.stale_since_update_ns) {
+			// A fresh update arrived since the last notice: count the next silence anew.
+			wh->presence.stale_since_update_ns = wh->presence.last_update_ns;
+			wh->presence.stale_log_count = 0;
+		}
 		if (wh->presence.last_update_ns != 0 && (now_ns - wh->presence.last_update_ns) > PRESENCE_STALE_NS) {
 			wh->presence.stale_log_count++;
 			if (wh->presence.stale_log_count == 1 || (wh->presence.stale_log_count % 5000) == 0) {
 				WMR_INFO(wh,
-				         "User presence: no proximity update for %llu s -- holding '%s'. The "
-				         "companion channel is the dependency here; if it is storming, this "
-				         "feature is effectively frozen, not reporting.",
+				         "User presence: no proximity change for %llu s -- holding '%s'. Normal "
+				         "for a headset that stays on or off; if the companion is also logging "
+				         "read errors, presence is frozen, not reporting.",
 				         (unsigned long long)((now_ns - wh->presence.last_update_ns) / U_TIME_1S_IN_NS),
 				         wh->presence.committed ? "WORN" : "NOT WORN");
 			}

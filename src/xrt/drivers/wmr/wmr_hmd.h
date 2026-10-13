@@ -196,8 +196,10 @@ struct wmr_hmd
 		uint64_t candidate_since_ns;
 		//! When the companion last delivered a proximity value at all. 0 = never.
 		uint64_t last_update_ns;
-		//! Throttle for the stale-channel notice.
+		//! Throttle for the stale-channel notice, counted per silent stretch.
 		uint64_t stale_log_count;
+		//! The last_update_ns the current silent stretch started from.
+		uint64_t stale_since_update_ns;
 	} presence;
 
 	struct hololens_sensors_packet packet;
