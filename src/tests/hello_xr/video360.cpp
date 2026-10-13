@@ -772,8 +772,16 @@ struct Video360::Impl {
             QueuedAudioPacket item{nullptr, 0.0};
             {
                 std::unique_lock<std::mutex> lock(audioMutex);
-                audioPacketAvailable.wait(lock,
-                                          [this] { return quit.load() || audioResetPending || !audioQueue.empty(); });
+                // No packet for a while means the audio stream has ended (or ends before the
+                // video). Stop being the master clock then: the last clock written stays put,
+                // and video would freeze on it and a playlist would never advance. The video
+                // clock carries on from it on the wall clock until audio is back.
+                if (!audioPacketAvailable.wait_for(lock, std::chrono::milliseconds(250), [this] {
+                        return quit.load() || audioResetPending || !audioQueue.empty();
+                    })) {
+                    audioClockValid.store(false, std::memory_order_relaxed);
+                    continue;
+                }
                 if (quit.load() || audioResetPending) continue;
                 item = audioQueue.front();
                 audioQueue.pop_front();
