@@ -236,6 +236,9 @@ struct wmr_controller_hp
 	//! Zeroed-IMU (idle) packets seen, for the throttled log below.
 	uint64_t zeroed_imu_count;
 
+	//! True while the IMU fields are idle zeros: the fusion clock has not advanced since.
+	bool imu_idle;
+
 	//! True once last_inputs.battery has been set at least once by a real packet -- guards
 	//! get_battery_status() from reporting a fake 0% before the controller has said anything.
 	bool has_battery_sample;
@@ -564,11 +567,21 @@ handle_input_packet(struct wmr_controller_base *wcb, uint64_t time_ns, uint8_t *
 		// get_tracked_pose, which freezes the reported pose with zero velocities. Between the two,
 		// a resting controller finally just sits still.
 		ctrl->zeroed_imu_count++;
+		ctrl->imu_idle = true;
 		if (ctrl->zeroed_imu_count == 1 || (ctrl->zeroed_imu_count % 1000) == 0) {
 			WMR_DEBUG(ctrl, "idle (zeroed) IMU packet -- fusion paused [%" PRIu64 " so far]",
 			          ctrl->zeroed_imu_count);
 		}
 	} else if (b) {
+		if (ctrl->imu_idle) {
+			// First live sample after an idle run. The fusion clock stopped at the last sample
+			// before it, so this one would integrate the whole idle gap (seconds to minutes) as a
+			// single step of the wake-up gyro. Restart the clock instead: the next update only
+			// takes the timestamp, the orientation and gyro bias are kept.
+			ctrl->imu_idle = false;
+			wcb->fusion.state = M_IMU_3DOF_STATE_START;
+			WMR_DEBUG(ctrl, "IMU live again after an idle run -- fusion clock restarted");
+		}
 		m_imu_3dof_update(&wcb->fusion,
 		                  ctrl->last_inputs.imu.timestamp_ticks * WMR_MOTION_CONTROLLER_NS_PER_TICK,
 		                  &ctrl->last_inputs.imu.acc, &ctrl->last_inputs.imu.gyro);
