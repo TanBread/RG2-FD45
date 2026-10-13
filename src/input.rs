@@ -1314,9 +1314,14 @@ impl<C: openxr_data::Compositor> vr::IVRInput011_Interface for Input<C> {
         info!("loading action manifest from {path:?}");
 
         // We need to restart the session if the legacy actions have already been attached.
+        // Not when a manifest is already loaded: since 0004/0013 that session holds legacy
+        // actions too, and load_action_manifest() returns early for a second manifest, so a
+        // restart there was a full session teardown (and a frame hitch) for nothing.
         self.loading_actions.store(true, Ordering::Relaxed);
         let mut data = self.openxr.session_data.get();
-        if data.input_data.get_legacy_actions().is_some() {
+        if data.input_data.get_legacy_actions().is_some()
+            && data.input_data.get_loaded_actions().is_none()
+        {
             drop(data);
             self.openxr.restart_session();
             data = self.openxr.session_data.get();
@@ -1632,6 +1637,13 @@ impl<C: openxr_data::Compositor> Input<C> {
 
         match input_data.get_legacy_actions() {
             Some(actions) => {
+                // While an action manifest loads, the legacy set exists (0013 creates it inside
+                // load_action_manifest) but is not attached yet: syncing it then fails with
+                // XR_ERROR_ACTIONSET_NOT_ATTACHED and the unwrap panics. Same guard as the
+                // None arm below; upstream's load_actions_race test catches it.
+                if self.loading_actions.load(Ordering::Relaxed) {
+                    return;
+                }
                 data.session
                     .sync_actions(&[
                         xr::ActiveActionSet::new(&actions.set),
