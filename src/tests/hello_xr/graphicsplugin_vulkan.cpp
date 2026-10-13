@@ -1893,7 +1893,11 @@ struct VulkanGraphicsPlugin : public IGraphicsPlugin {
         if (recenterYaw != 0.0) {
             XrVector3f yAxis{0.0f, 1.0f, 0.0f};
             XrQuaternionf yawOffset;
-            XrQuaternionf_CreateFromAxisAngle(&yawOffset, &yAxis, (float)-recenterYaw);
+            // +recenterYaw: XrQuaternionf_Multiply(&r, &a, &b) computes b * a, so the offset is
+            // applied in world space, and a +Y rotation by theta moves the azimuth
+            // atan2(x, -z) by -theta. Rotating by +psi takes the captured azimuth psi to 0;
+            // the former -psi took it to 2 * psi (a 30 deg head yaw ended at -60 deg).
+            XrQuaternionf_CreateFromAxisAngle(&yawOffset, &yAxis, (float)recenterYaw);
             XrQuaternionf adjusted;
             XrQuaternionf_Multiply(&adjusted, &pose.orientation, &yawOffset);
             pose.orientation = adjusted;
