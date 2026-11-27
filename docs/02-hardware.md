@@ -28,10 +28,22 @@ plug the G2 into the Thunderbolt port and confirm the connector that activates i
 (Windows, before Microsoft removed WMR). The headset, cable, and adapters are known
 good — every failure from here is software.
 
-⚠️ **Test-environment caveat:** the loaded NVIDIA driver (620.73.04) carries the user's
-own out-of-tree modifications (see Out-of-bounds hardware). When documenting results,
-note that driver behavior may differ from stock 620.x. The user plans to revert to
-stock eventually.
+⚠️ **Test-environment caveat:** the NVIDIA driver on this machine has a history.
+The kernel modules were locally built (`@commandline` kmods, possibly carrying the
+user's out-of-tree dma-buf modifications), and KDE began rejecting display
+configurations ("Couldn't apply display configuration: The driver rejected the
+output configuration" — secondary monitor dies after boot). Decision taken
+2026-11-27: full stock reinstall via `~/Documents/Default Project/reinstall-nvidia.sh`
+(maintenance script, outside this repo) — stack removed and rebuilt from the
+negativo17 `fedora-nvidia` repo, akmods builds for kernels 7.3.3/7.3.4/7.3.6.
+Forensics: the script records the module `srcversion` before/after — a difference
+proves the old build was modified. **Kernel 7.3.6 had no NVIDIA kmod at all**,
+a footgun for the next boot regardless of everything else.
+
+**Driver-source footgun on this machine:** both the negativo17 `fedora-nvidia`
+repo and `rpmfusion-nonfree-nvidia-driver` are enabled. Two NVIDIA sources can
+drift apart after updates; once stable, disable one (prefer keeping negativo17,
+which is the currently installed source and tracks new drivers fastest).
 
 ## HP Reverb G2 USB topology quirks (inherited knowledge)
 
