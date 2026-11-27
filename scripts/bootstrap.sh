@@ -73,14 +73,19 @@ clone_at() {   # url dir sha
 	fi
 	git clone "$url" "$dir" || return 1
 	git -C "$dir" checkout -B rg2-fd45 "$sha" || return 1
+	# git am needs a committer identity inside the fresh clone (the patches' *authors*
+	# are preserved from the .patch files; the committer is whoever applies them).
+	git -C "$dir" config user.name  "${GIT_COMMITTER_NAME:-$(git -C "$REPO_DIR" config user.name 2>/dev/null || echo 'RG2-FD45 bootstrap')}"
+	git -C "$dir" config user.email "${GIT_COMMITTER_EMAIL:-$(git -C "$REPO_DIR" config user.email 2>/dev/null || echo 'bootstrap@rg2-fd45.invalid')}"
 }
 
-# apply_series <dir> <series>: apply patches/<series>/applies-on-base.txt in order, each
-# with `git am` and then `git am -3`, the way the list was generated. `# SKIP` lines are
-# patches that do not apply on the pinned base and are left out. Safe to re-run: a tree
-# already tagged bootstrap-<series> is left alone.
+# apply_series <dir> <series> <base-sha>: apply patches/<series>/applies-on-base.txt in
+# order, each with `git am` and then `git am -3`, the way the list was generated. `# SKIP`
+# lines are patches that do not apply on the pinned base and are left out. Safe to re-run:
+# a tree already tagged bootstrap-<series> is left alone; otherwise the tree is reset hard
+# to <base-sha> first, so a previous partial failure cannot poison the retry.
 apply_series() {
-	local dir="$1" series="$2"
+	local dir="$1" series="$2" base="${3:-}"
 	local list="$REPO_DIR/patches/$series/applies-on-base.txt" line n=0 skipped
 	[ -f "$list" ] || { echo "    missing $list" >&2; return 1; }
 	if git -C "$dir" rev-parse -q --verify "refs/tags/bootstrap-$series" >/dev/null; then
@@ -88,6 +93,13 @@ apply_series() {
 		return 0
 	fi
 	[ -d "$dir/.git/rebase-apply" ] && git -C "$dir" am --abort
+	# An earlier failed run may have left commits on the branch; start from base again.
+	if [ -n "$base" ]; then
+		git -C "$dir" checkout -q -B rg2-fd45 "$base" || return 1
+	fi
+	# git am needs a committer identity in the tree (idempotent re-runs skip clone_at).
+	git -C "$dir" config user.name  "${GIT_COMMITTER_NAME:-$(git -C "$REPO_DIR" config user.name 2>/dev/null || echo 'RG2-FD45 bootstrap')}"
+	git -C "$dir" config user.email "${GIT_COMMITTER_EMAIL:-$(git -C "$REPO_DIR" config user.email 2>/dev/null || echo 'bootstrap@rg2-fd45.invalid')}"
 	while IFS= read -r line; do
 		case "$line" in '#'*|'') continue ;; esac
 		if ! git -C "$dir" am -q "$REPO_DIR/patches/$series/$line" >/dev/null 2>&1; then
@@ -116,23 +128,23 @@ do_sources() {
 	hr "Monado"
 	clone_at https://gitlab.freedesktop.org/monado/monado.git monado \
 		735e29e4e7552b254528dbb20e0e96ec8f32368c || return 1
-	apply_series monado monado || return 1
+	apply_series monado monado 735e29e4e7552b254528dbb20e0e96ec8f32368c || return 1
 
 	hr "Basalt (SLAM)"
 	clone_at https://gitlab.freedesktop.org/mateosss/basalt.git basalt \
 		df6e970c8da7636eb401a09e3317fbeaaf829b9a || return 1
 	git -C basalt submodule update --init --recursive || return 1
-	apply_series basalt basalt || return 1
+	apply_series basalt basalt df6e970c8da7636eb401a09e3317fbeaaf829b9a || return 1
 
 	hr "OpenXR-SDK-Source (hello_xr + 360/VR180 player)"
 	clone_at https://github.com/KhronosGroup/OpenXR-SDK-Source.git OpenXR-SDK-Source \
 		c610211f38f4e1e4ac811ced6135e144eedc7cf2 || return 1
-	apply_series OpenXR-SDK-Source hello_xr-player || return 1
+	apply_series OpenXR-SDK-Source hello_xr-player c610211f38f4e1e4ac811ced6135e144eedc7cf2 || return 1
 
 	hr "xrizer (OpenVR on OpenXR, for SteamVR titles)"
 	clone_at https://github.com/Supreeeme/xrizer.git xrizer \
 		6c3e45f4c18b014a7aba87282ee0677306315052 || return 1
-	apply_series xrizer xrizer || return 1
+	apply_series xrizer xrizer 6c3e45f4c18b014a7aba87282ee0677306315052 || return 1
 }
 
 # --- Step: build ---------------------------------------------------------------------------
