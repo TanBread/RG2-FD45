@@ -1,0 +1,56 @@
+#!/usr/bin/env bash
+# smoke-test.sh — RG2-FD45 pipeline smoke test.
+#
+# Runs the full chain  hello_xr -> OpenXR loader -> monado-service -> Vulkan  and
+# reports. With no headset display present, Monado falls back to the Simulated HMD
+# and a windowed compositor target — which is exactly what makes this test useful
+# before any hardware is attached.
+#
+# Usage: ./scripts/smoke-test.sh          (default 10 s timed run)
+#        HELLO_XR_DURATION_S=30 ./scripts/smoke-test.sh
+#
+# Verification note: this is TOOLING-level evidence only (docs/01-verification.md).
+# It proves the software chain runs; it proves nothing about what a panel shows.
+set -u
+
+VR_BASE="${VR_BASE:-$HOME/vr}"
+SVC="$VR_BASE/monado/build/src/xrt/targets/service/monado-service"
+HX="$VR_BASE/OpenXR-SDK-Source/build/src/tests/hello_xr/hello_xr"
+RT="$VR_BASE/monado/build/openxr_monado-dev.json"
+IPC="${XDG_RUNTIME_DIR:-/run/user/$(id -u)}/monado_comp_ipc"
+LOG="${TMPDIR:-/tmp}/rg2-smoke-monado.log"
+
+[ -x "$SVC" ] || { echo "monado-service not built: $SVC (run scripts/bootstrap.sh build)"; exit 1; }
+[ -x "$HX" ]   || { echo "hello_xr not built: $HX (run scripts/bootstrap.sh build)"; exit 1; }
+
+# monado-service registers stdin with epoll: a pipe or tty works, /dev/null does
+# not (it aborts with "epoll_ctl(stdin) failed"). Feed it a long-lived pipe.
+"$SVC" < <(sleep 300) > "$LOG" 2>&1 &
+SVC_PID=$!
+trap 'kill "$SVC_PID" 2>/dev/null; wait "$SVC_PID" 2>/dev/null' EXIT
+
+echo "waiting for monado-service IPC socket ..."
+ok=0
+for _ in $(seq 1 40); do
+	[ -S "$IPC" ] && { ok=1; break; }
+	kill -0 "$SVC_PID" 2>/dev/null || break
+	sleep 0.5
+done
+if [ "$ok" != 1 ]; then
+	echo "monado-service never opened $IPC — log tail:"
+	tail -15 "$LOG"
+	exit 1
+fi
+echo "socket up: $IPC"
+
+echo "=== hello_xr (${HELLO_XR_DURATION_S:-10}s timed run, Vulkan) ==="
+HELLO_XR_DURATION_S="${HELLO_XR_DURATION_S:-10}" XR_RUNTIME_JSON="$RT" \
+	timeout 120 "$HX" --graphics vulkan
+HX_EXIT=$?
+echo "=== hello_xr exit: $HX_EXIT ==="
+
+echo "=== monado-service log highlights ==="
+grep -iE 'window|title|ERROR|WARN|target factory|compositor init|system' "$LOG" | head -25
+echo "(full service log: $LOG)"
+
+[ "$HX_EXIT" = 0 ] && echo "RESULT: pipeline OK (tooling-level; physical verification still required)"

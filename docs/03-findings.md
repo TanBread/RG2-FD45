@@ -130,6 +130,15 @@ G2 failure; HP shipped a revised cable over it) or the breakaway connector's DP 
 **Next step:** replacement G2 cable (~$30-40), or test the G2 on another machine to
 confirm the cable verdict before buying.
 
+**CROSS-MACHINE VERDICT (2026-11-27):** the G2 was tested on a second computer
+(Windows 11): same result — HP logo never lit, nothing on screen, Oasis reported
+error 422 (an Oasis display-path code; note it also has a software bug history —
+fixed in Oasis 2025-09-11 for SteamVR 2.13.x — so the code alone is weak evidence,
+but the dark logo on two machines is decisive). **Cable condemned.** Replacement
+must be the official HP G2 **v2** revision (v1 cables have known incompatibilities).
+If a new cable still yields a dark logo, the headset's DP input board is the
+remaining suspect.
+
 **Side finding:** the system hard-froze once (2026-11-27 ~01:17) during headset hotplug
 *while a full CPU compile load was running*; journal shows a UCSI error storm then input
 lag collapse then silence (no oops). Protocol now: hotplug the headset only at idle.
