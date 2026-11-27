@@ -24,7 +24,10 @@ Goal: know exactly what we're dealing with before compiling anything.
 Definition of done: a real game runs on the G2 on Fedora 45 and a human confirms
 it through the lenses — and a cold launch works 9 times out of 10.
 
-- [ ] Vendor + build the Monado WMR stack (pinned base + patch series, see `patches/`)
+- [x] Vendor + validate the Monado/Basalt/xrizer/hello_xr patch series (2026-11-27:
+      `bootstrap.sh sources` verified on a fresh Fedora 45 clone — 137/139 patches
+      apply; the 2 skips are the documented F-001 pair, opt-in knobs, M2 material)
+- [ ] Build the stack (`bootstrap.sh build`) — deps step awaits user green light
 - [ ] Basalt SLAM 6DoF head tracking (with `WMR_SLAM=0` 3DoF fallback)
 - [ ] Vulkan direct mode at 90 Hz on the RTX 5070 Ti
 - [ ] SteamVR titles via xrizer (or OpenXR-native titles directly)
