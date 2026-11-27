@@ -35,4 +35,27 @@ to the M2 controller work, ideally folded together with `unapplied/0016`.
 
 ---
 
-## F-002 — (reserved)
+## F-002 — srcversion forensics: the test machine's old NVIDIA module was custom-modified
+**Date:** 2026-11-27 · **Status:** VERIFIED (tooling)
+
+**Context:** KDE rejected the secondary monitor's output configuration ("Couldn't
+apply display configuration: The driver rejected the output configuration") on the
+reference laptop. The `kmod-nvidia` packages were locally built (`@commandline`) and
+the user had out-of-tree dma-buf patch files (2026-11-22) in the working directory.
+
+**Method:** `modinfo nvidia | grep srcversion` before and after a clean stock reinstall
+(same driver version, 620.73.04). `srcversion` fingerprints the module's source tree.
+
+**Result:** old `5B0BEF94704B2BE1D8BB68B` vs new stock `C22955DC740541F1B0CC396` —
+**different**. The previously running module was built from modified source; the
+display-stack regressions track with that modification window (patches dated
+2026-11-22, breakage reported ~2026-11-23).
+
+**Rule for this repo:** whenever a reference machine's results look anomalous, compare
+`srcversion` against a stock build before blaming the VR stack. A "driver" that is not
+stock invalidates conclusions about display modesets, leases, and 90 Hz behavior —
+exactly the territory this project lives in.
+
+---
+
+## F-003 — (reserved)
