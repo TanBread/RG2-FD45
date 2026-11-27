@@ -10,8 +10,11 @@ Goal: know exactly what we're dealing with before compiling anything.
 - [~] Determine which GPU drives the physical DP/USB-C port the G2 uses
       (**answered by user report**: the full-throughput Thunderbolt USB-C port is
       wired to the NVIDIA dGPU → `card0-DP-3`; physical connector check still pending)
-- [ ] G2 detected on USB (HP VID `03f0`, G2 PID `0580`; Omnicept `0680`) — headset
-      not yet connected to this machine. **Note: the G2 ran on this laptop in the WMR
+- [ ] G2 detected on USB (HP VID `03f0`, G2 PID `0580`; Omnicept `0680`) — ✅ USB side
+      fully enumerates (QHMD + audio + **USB3 camera/IMU pod**). ❌ DP side completely
+      dark (no HPD anywhere, HP logo never lights) — bisected to the headset's DP path
+      (cable/DP conductors suspected), see `docs/03-findings.md` F-005. **Blocked on:
+      replacement G2 cable or cross-machine cable test.**. **Note: the G2 ran on this laptop in the WMR
       era — the hardware chain is known good.**
 - [x] udev rules for hidraw / USB access (Fedora-adapted, `system/udev/`, installed
       by `bootstrap.sh system`)

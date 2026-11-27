@@ -86,3 +86,50 @@ at volume 0)
 **Rule:** when audio devices "disappear" on this machine, check `pactl list cards` for
 `Active Profile: off` before suspecting firmware, kernel, or hardware. Silence from
 WirePlumber is not evidence of health.
+
+---
+
+## F-004 — ucsi_acpi "failed to register partner alt modes" is a RED HERRING on this laptop
+**Date:** 2026-11-27 · **Status:** VERIFIED (physical A/B test)
+
+**Finding:** the kernel logs `ucsi_acpi: conN: failed to register partner alt modes (-5)`
+(plus `UCSI_GET_PDOS failed`, `GET_CABLE_PROPERTY failed`) whenever a USB-C DP adapter
+is plugged in — **including when DP alt-mode works perfectly**. A/B: an ultrawide ran at
+200 Hz through the same adapter/port with these exact errors in the log; the same
+adapter+port with the G2 produces no DP link at all. Additionally, `/sys/class/typec/`
+registers **zero** alt-modes even in the fully working state — the DP muxing happens in
+the laptop EC below the kernel's view.
+
+**Rule:** on this machine, do not chase UCSI alt-mode errors when debugging display
+problems. They are noise. Localize with physical A/B swaps instead. (They may still be
+relevant to *stability* — the system froze once during hotplug-under-load with this
+error pattern; see docs/02-hardware.md.)
+
+---
+
+## F-005 — G2 partial death: USB half fully alive, DP half completely dark
+**Date:** 2026-11-27 · **Status:** VERIFIED (physical)
+
+**Symptom state:** with the G2 connected (USB-C data -> non-TB port; DP -> USB-C adapter
+-> Thunderbolt port), the USB side is *complete*: QHMD (03f0:0580, serial present), audio
+codec (0bda:4c15), Cypress WMR hub, **and** the USB3 camera/IMU pod (`045e:0659 Microsoft
+HoloLens Sensors` on Bus 004) all enumerate. The DP side is *completely* dark: no HPD on
+any DRM connector (card0-DP-3 / card1-DP-1/2 all `disconnected`), and the **HP logo on
+the headset never lights** (community lore: the logo is the DP-link indicator).
+
+**Bisect performed:**
+- Both USB-C ports fail identically with the G2 -> not a port problem.
+- The same adapter + port drives an ultrawide at 200 Hz -> adapter/port/GPU/OS innocent.
+- The G2 worked flawlessly on this laptop as recently as June/July 2026 -> the chain is
+  fundamentally capable; something changed or degraded since.
+- Wiggle test (cable flex while watching the logo): clean. Pin inspection: clean.
+- Breakaway reseat: done (fixed an earlier USB3-branch gap; no effect on DP).
+
+**Prime suspects:** the G2 tether's DP conductors (half-dead cable — the #1 documented
+G2 failure; HP shipped a revised cable over it) or the breakaway connector's DP pins.
+**Next step:** replacement G2 cable (~$30-40), or test the G2 on another machine to
+confirm the cable verdict before buying.
+
+**Side finding:** the system hard-froze once (2026-11-27 ~01:17) during headset hotplug
+*while a full CPU compile load was running*; journal shows a UCSI error storm then input
+lag collapse then silence (no oops). Protocol now: hotplug the headset only at idle.
