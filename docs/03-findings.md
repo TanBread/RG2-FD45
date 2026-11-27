@@ -58,4 +58,31 @@ exactly the territory this project lives in.
 
 ---
 
-## F-003 — (reserved)
+## F-003 — WirePlumber silently falls back to profile "off" when the remembered profile is unavailable
+**Date:** 2026-11-27 · **Status:** VERIFIED (physical — user dictation through the restored mic)
+
+**Symptom:** built-in microphone and speakers gone after a hard crash; `wpctl status`
+shows only a "Dummy Output" sink and no sources. ALSA (`arecord -l`) shows the capture
+devices fine, kernel SOF firmware loaded fine (`DMICs detected in NHLT tables: 4`).
+No errors in WirePlumber logs.
+
+**Root cause:** the `sof-hda-dsp` codec exposes two HiFi profiles: one with
+`Headphones, Mic1` and one with `Mic1, Speaker`. WirePlumber's remembered profile
+(`~/.local/state/wireplumber/default-profile`) pointed at the Headphones variant; with
+nothing in the jack it reports `available: no`, and WirePlumber's fallback is
+**`Active Profile: off`** — the card stays visible as a device but instantiates no
+sinks/sources. Restarting pipewire/wireplumber does not help: the restore plugin
+re-reads the same poisoned state.
+
+**Fix:**
+```
+pactl set-card-profile alsa_card.pci-0000_80_1f.3-platform-skl_hda_dsp_generic \
+    "HiFi (HDMI1, HDMI2, HDMI3, Mic1, Speaker)"
+wpctl set-mute <source-id> 0 && wpctl set-volume <source-id> 1.0
+```
+(profile identifiers contain spaces/parens — quote them; new nodes may come up muted
+at volume 0)
+
+**Rule:** when audio devices "disappear" on this machine, check `pactl list cards` for
+`Active Profile: off` before suspecting firmware, kernel, or hardware. Silence from
+WirePlumber is not evidence of health.
