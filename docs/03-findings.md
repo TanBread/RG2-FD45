@@ -131,10 +131,11 @@ G2 failure; HP shipped a revised cable over it) or the breakaway connector's DP 
 confirm the cable verdict before buying.
 
 **CROSS-MACHINE VERDICT (2026-11-27):** the G2 was tested on a second computer
-(Windows 11): same result — HP logo never lit, nothing on screen, Oasis reported
-error 422 (an Oasis display-path code; note it also has a software bug history —
-fixed in Oasis 2025-09-11 for SteamVR 2.13.x — so the code alone is weak evidence,
-but the dark logo on two machines is decisive). **Cable condemned.** Replacement
+(Windows 11, plain SteamVR — no Oasis involved): same result — HP logo never lit,
+nothing on screen, **SteamVR error 422**. SteamVR's 422 is its generic
+"displayport not connected / headset offline" error for DP-connected headsets
+(Vive, Pico, Beyond, PSVR2 users all report it identically) — the software's
+verdict matching the dark logo exactly. **Cable condemned.** Replacement
 must be the official HP G2 **v2** revision (v1 cables have known incompatibilities).
 If a new cable still yields a dark logo, the headset's DP input board is the
 remaining suspect.

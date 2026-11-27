@@ -25,14 +25,23 @@ LOG="${TMPDIR:-/tmp}/rg2-smoke-monado.log"
 
 # monado-service registers stdin with epoll: a pipe or tty works, /dev/null does
 # not (it aborts with "epoll_ctl(stdin) failed"). Feed it a long-lived pipe.
+# A stale socket file left by a dead service fakes readiness and gives
+# "Connection refused" — clear it first (only when no service is running).
+if ! pgrep -x monado-service >/dev/null 2>&1; then
+	rm -f "$IPC"
+fi
 "$SVC" < <(sleep 300) > "$LOG" 2>&1 &
 SVC_PID=$!
 trap 'kill "$SVC_PID" 2>/dev/null; wait "$SVC_PID" 2>/dev/null' EXIT
 
-echo "waiting for monado-service IPC socket ..."
+# Wait until the IPC socket actually ANSWERS a connection, not merely exists.
+echo "waiting for monado-service IPC ..."
 ok=0
-for _ in $(seq 1 40); do
-	[ -S "$IPC" ] && { ok=1; break; }
+for _ in $(seq 1 60); do
+	if [ -S "$IPC" ] && python3 -c "import socket,sys; s=socket.socket(socket.AF_UNIX); s.connect(sys.argv[1])" "$IPC" 2>/dev/null; then
+		ok=1
+		break
+	fi
 	kill -0 "$SVC_PID" 2>/dev/null || break
 	sleep 0.5
 done
