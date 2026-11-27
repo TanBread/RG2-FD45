@@ -1,0 +1,64 @@
+# RG2-FD45 Roadmap
+
+## M0 — Hardware recon & bring-up (in progress)
+
+Goal: know exactly what we're dealing with before compiling anything.
+
+- [x] Machine survey script (`scripts/recon.sh`)
+- [x] NVIDIA driver version + `nvidia_drm.modeset` state (620.73.04, modeset=Y — see
+      `docs/02-hardware.md` M0 findings; note the version gap vs. the pinned 595.x)
+- [~] Determine which GPU drives the physical DP/USB-C port the G2 uses
+      (connector map known: NVIDIA=DP-3/HDMI-A-1, Intel=DP-1/DP-2; needs the headset
+      plugged in to see which connector activates — prime candidate card0-DP-3)
+- [ ] G2 detected on USB (HP VID `03f0`, G2 PID `0580`; Omnicept `0680`) — headset
+      not yet connected to this machine
+- [ ] udev rules for hidraw / USB access
+- [ ] First-light test: Monado detects the panel (even if no tracking yet)
+
+## M1 — In-game, seated. THE milestone.
+
+Definition of done: a real game runs on the G2 on Fedora 45 and a human confirms
+it through the lenses — and a cold launch works 9 times out of 10.
+
+- [ ] Vendor + build the Monado WMR stack (pinned base + patch series, see `patches/`)
+- [ ] Basalt SLAM 6DoF head tracking (with `WMR_SLAM=0` 3DoF fallback)
+- [ ] Vulkan direct mode at 90 Hz on the RTX 5070 Ti
+- [ ] SteamVR titles via xrizer (or OpenXR-native titles directly)
+- [ ] Launch-reliability harness: scripted cold-start, N-of-10 results recorded
+- [ ] Physical verification checklist executed (see `docs/01-verification.md`)
+
+Known hazards, inherited from the community work:
+- USB topology: the G2's panel and audio share a marginal USB2 contact; port/hub
+  choice matters. Document which physical port works on this laptop.
+- Display ISO-bandwidth contention on hybrid graphics can produce
+  `VK_ERROR_UNKNOWN` or silent black panels at 90 Hz.
+- "It says 90 fps" is not evidence. See the one rule.
+
+## M2 — Controllers
+
+- [ ] Controller pairing (host Bluetooth bonding works on Linux; pairing *new*
+      controllers to the headset radio still needs Oasis on Windows — document this)
+- [ ] Buttons/triggers/sticks input profile in Monado
+- [ ] 6DoF controller position: port the community optical + ESKF fusion work
+      (AshishKumar4's monado-wmr / Wintch's unapplied series) and rebase it
+- [ ] Haptics over the headset tunnel (known broken upstream — track it)
+
+## M3 — For everyone
+
+- [ ] COPR repo + RPM packaging (Monado stack, udev rules, presets)
+- [ ] One-command installer / bootstrap
+- [ ] AMD GPU path (Mesa/Vulkan direct-mode story differs; keep NVIDIA specifics
+      isolated in scripts and docs)
+- [ ] Per-GPU, per-port documentation; hybrid-graphics troubleshooting guide
+- [ ] Upstream what we can: patch series rebased toward Monado main
+
+## Open questions
+
+1. **GPU port wiring** (M0): does the G2's DP connection land on the NVIDIA or
+   Intel GPU? Everything about the render path depends on this.
+2. **AMD support depth**: real hardware test needed before M3 promises anything.
+3. **Fedora kernel vs. pinned NVIDIA driver**: the proven patches pin NVIDIA
+   595.71.05 on kernel 6.12; this machine runs kernel 7.3 — expect rebase work
+   and possibly a new upstream driver bug hunt.
+4. **License of vendored series**: Monado is BSL-1.0; vendored patches keep their
+   upstream licenses, documented per-series in `patches/`.

@@ -1,0 +1,6 @@
+reports/
+vendor/
+*.log
+build/
+.venv/
+__pycache__/
