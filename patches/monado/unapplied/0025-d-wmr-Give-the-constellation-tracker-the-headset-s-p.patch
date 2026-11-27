@@ -1,0 +1,66 @@
+From 8b91e824e3ede04d04c6436eabfd427d0b8434d7 Mon Sep 17 00:00:00 2001
+From: brunduk <nikolai.viktorovich@gmail.com>
+Date: Wed, 12 Aug 2026 20:07:56 -0300
+Subject: [PATCH] d/wmr: Give the constellation tracker the headset's
+ pose as its camera origin
+
+The camera mosaic was created without a tracking_origin, so
+CameraMosaic::getTrackingOriginPose fell through to its XRT_POSE_IDENTITY
+default: the tracker placed the headset's cameras at their IMU-relative poses in
+a frame that never moved and never turned. Controller positions therefore came
+out in a frame bolted to the IMU's initial orientation instead of the world.
+
+Measured on an HP Reverb G2 with the user wearing it (2026-08-12): controllers
+tracked and displaced correctly in all three axes, but along visibly wrong axes.
+With the headset's own pose wired in as the mosaic origin, the axes are correct
+-- user-verified.
+
+The tracker discards the observation unless the origin reports both position and
+orientation valid. With a 3dof head there is no valid position, but in that mode
+the headset IS the fixed origin, so (0,0,0) is the honest answer rather than a
+missing one. Orientation is deliberately not forced: an identity quaternion from
+a fusion that has not converged would silently claim the head faces forward.
+
+Rebase note: the published series (0014) already gives the tracker the headset pose as its
+camera origin, through wmr_constellation_head_source. Only the rest of this patch applies:
+the origin is zeroed unless orientation is valid, and a head without a valid position (3dof)
+reports (0,0,0) with the position bit set. The hunks that added a second, parallel tracking
+source are dropped, and the wmr_hmd_get_constellation_tracker accessor the builder needs is
+in the preceding precursor patch 0015h.
+
+Co-Authored-By: Claude Opus 5 (1M context) <noreply@anthropic.com>
+---
+ src/xrt/drivers/wmr/wmr_hmd.c | 16 +++++++++++++++-
+ 1 file changed, 15 insertions(+), 1 deletion(-)
+
+diff --git a/src/xrt/drivers/wmr/wmr_hmd.c b/src/xrt/drivers/wmr/wmr_hmd.c
+index fb4ac1d75..007dfad92 100644
+--- a/src/xrt/drivers/wmr/wmr_hmd.c
++++ b/src/xrt/drivers/wmr/wmr_hmd.c
+@@ -1818,8 +1818,22 @@ wmr_hmd_constellation_head_get_tracked_pose(struct t_constellation_tracker_track
+ 	// follow whatever the head is actually being tracked by right now (SLAM when it is up, 3dof
+ 	// otherwise), including the wh->offset correction, exactly like any other consumer sees it.
+ 	xrt_result_t xret = xrt_device_get_tracked_pose(&wh->base, XRT_INPUT_GENERIC_HEAD_POSE, when_ns, out_relation);
+-	if (xret != XRT_SUCCESS) {
++	if (xret != XRT_SUCCESS || (out_relation->relation_flags & XRT_SPACE_RELATION_ORIENTATION_VALID_BIT) == 0) {
++		// Orientation is NOT forced: if the fusion has not produced a valid one yet, an identity
++		// quaternion would silently claim the head is facing forward. Leave the flags clear and
++		// let the tracker skip the frame.
+ 		U_ZERO(out_relation);
++		return;
++	}
++
++	// The tracker discards the observation unless BOTH position and orientation are valid
++	// (getTrackingOriginPose -> std::nullopt). With a 3dof head there is no valid position, but in
++	// that mode the headset IS the fixed origin, so (0,0,0) is the honest answer rather than a
++	// missing one -- and orientation, the part that matters for the axes, is real either way.
++	if ((out_relation->relation_flags & XRT_SPACE_RELATION_POSITION_VALID_BIT) == 0) {
++		out_relation->pose.position = (struct xrt_vec3){0.f, 0.f, 0.f};
++		out_relation->relation_flags =
++		    (enum xrt_space_relation_flags)(out_relation->relation_flags | XRT_SPACE_RELATION_POSITION_VALID_BIT);
+ 	}
+ }
+ 
+-- 
+2.47.3
+

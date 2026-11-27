@@ -4,16 +4,20 @@ Vendored patch series that make the G2 work, with attribution. Nothing here is
 reinvented: the strategy is **integrate the proven community work, rebase it to
 Fedora 45's kernel/driver stack, and push fixes back upstream.**
 
-## Planned series
+**Provenance and pin table: see `SOURCES.md`.** All series are copied verbatim from
+`Wintch/reverb-g2` @ `5d6ee13f84d9` (MIT, brunduk) and are applied by
+`scripts/bootstrap.sh sources` against their pinned upstream bases.
 
-| Series | Upstream source | Purpose | State |
-|---|---|---|---|
-| Monado | Wintch/reverb-g2 `patches/monado/` (76 patches, pinned base `735e29e4e`) | WMR driver bring-up, camera teardown fix, controller input | not yet vendored |
-| Monado (alt) | AshishKumar4/monado-wmr `g2-linux-integration` | SteamVR `driver_monado`, 90 Hz frame-interval fix, Wayland lease wait | not yet vendored |
-| Basalt | Wintch/reverb-g2 `patches/basalt/` (21) | 6DoF SLAM head tracking | not yet vendored |
-| xrizer | Wintch/reverb-g2 `patches/xrizer/` (17) | SteamVR titles without vrmonitor | not yet vendored |
-| NVIDIA | Wintch/reverb-g2 `patches/nvidia/0004` (EDID bit-depth bug) | 90 Hz panel modeset fix | may not apply: machine runs kernel 7.3 / newer driver — rebase or re-verify upstream |
-| Controller 6DoF | AshishKumar4 ESKF + Wintch `unapplied/` | M2 controller position tracking | keep in `unapplied/` until rebased (M2) |
+## Series state
+
+| Series | Purpose | State |
+|---|---|---|
+| `monado/` (76 patches) | WMR driver bring-up, camera teardown fix, controller input | ✅ applied by bootstrap |
+| `basalt/` (21) | 6DoF SLAM head tracking | ✅ applied by bootstrap |
+| `xrizer/` (17) | SteamVR titles without vrmonitor | ✅ applied by bootstrap |
+| `hello_xr-player/` (25) | 360/VR180 player + display test patterns (first-light vehicle) | ✅ applied by bootstrap |
+| `nvidia/` (4) | 90 Hz modeset fixes (lease hook, DP link config, EDID 6→8 bpc) | ⛔ **deferred** — written against 595.x; this machine runs modified 620.x. Physically verify what 620.x already does before rebasing anything. Never replaces the user's driver. |
+| `monado/unapplied/` | Controller 6DoF optical tracking (M2) | ⛔ not read by anything |
 
 ## Rules
 

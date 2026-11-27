@@ -8,11 +8,15 @@ Goal: know exactly what we're dealing with before compiling anything.
 - [x] NVIDIA driver version + `nvidia_drm.modeset` state (620.73.04, modeset=Y — see
       `docs/02-hardware.md` M0 findings; note the version gap vs. the pinned 595.x)
 - [~] Determine which GPU drives the physical DP/USB-C port the G2 uses
-      (connector map known: NVIDIA=DP-3/HDMI-A-1, Intel=DP-1/DP-2; needs the headset
-      plugged in to see which connector activates — prime candidate card0-DP-3)
+      (**answered by user report**: the full-throughput Thunderbolt USB-C port is
+      wired to the NVIDIA dGPU → `card0-DP-3`; physical connector check still pending)
 - [ ] G2 detected on USB (HP VID `03f0`, G2 PID `0580`; Omnicept `0680`) — headset
-      not yet connected to this machine
-- [ ] udev rules for hidraw / USB access
+      not yet connected to this machine. **Note: the G2 ran on this laptop in the WMR
+      era — the hardware chain is known good.**
+- [x] udev rules for hidraw / USB access (Fedora-adapted, `system/udev/`, installed
+      by `bootstrap.sh system`)
+- [x] Fedora bootstrap script: deps/sources/build validated (2026-11-27, package
+      names resolved via dnf dry-run; `glslc` is its own package on fc45)
 - [ ] First-light test: Monado detects the panel (even if no tracking yet)
 
 ## M1 — In-game, seated. THE milestone.

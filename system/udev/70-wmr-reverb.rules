@@ -1,0 +1,17 @@
+# HP Reverb G2 / Windows Mixed Reality — device node access (Fedora adaptation)
+# Vendored from Wintch/reverb-g2 scripts/70-wmr-reverb.rules (MIT, brunduk).
+#
+# Debian original used GROUP="plugdev"; Fedora has no plugdev and grants seat users
+# access via logind ACLs through TAG+="uaccess". Both mechanisms are kept below:
+# uaccess for the active seat, MODE for anything that falls through.
+#
+# HP QHMD (HMD display board), Microsoft HoloLens Sensors (WMR IMU/tracking cameras),
+# Cypress WMR hub
+SUBSYSTEM=="hidraw", ATTRS{idVendor}=="03f0", MODE="0664", TAG+="uaccess"
+SUBSYSTEM=="hidraw", ATTRS{idVendor}=="045e", MODE="0664", TAG+="uaccess"
+SUBSYSTEM=="hidraw", ATTRS{idVendor}=="04b4", MODE="0664", TAG+="uaccess"
+
+# Raw USB device nodes (libusb bulk/control transfers for the tracking cameras)
+SUBSYSTEM=="usb", ATTR{idVendor}=="03f0", MODE="0664", TAG+="uaccess"
+SUBSYSTEM=="usb", ATTR{idVendor}=="045e", MODE="0664", TAG+="uaccess"
+SUBSYSTEM=="usb", ATTR{idVendor}=="04b4", MODE="0664", TAG+="uaccess"

@@ -1,0 +1,19 @@
+# Reverb G2 rig — disable USB autosuspend for devices that must never sleep.
+# Vendored from Wintch/reverb-g2 scripts/71-usb-no-autosuspend.rules (MIT, brunduk).
+#
+# Adapted for RG2-FD45: the JMicron JMS578 root-SSD rule was specific to the original
+# rig (root fs on USB-attached SATA) and is dropped here. VIA Labs hub rule KEPT —
+# this laptop has a VIA Labs USB-C dongle in the chain (see docs/02-hardware.md).
+# The companion board (03f0:0580) is physically flaky on G2 units generally; letting
+# the kernel autosuspend these devices has caused hangs and phantom disconnects.
+
+# VIA Labs hubs (docks/dongles carrying audio and other devices)
+ACTION=="add", SUBSYSTEM=="usb", ATTR{idVendor}=="2109", TEST=="power/control", ATTR{power/control}="on"
+
+# HP Reverb G2: QHMD companion board, WMR hub, HoloLens sensors
+ACTION=="add", SUBSYSTEM=="usb", ATTR{idVendor}=="03f0", TEST=="power/control", ATTR{power/control}="on"
+ACTION=="add", SUBSYSTEM=="usb", ATTR{idVendor}=="04b4", TEST=="power/control", ATTR{power/control}="on"
+ACTION=="add", SUBSYSTEM=="usb", ATTR{idVendor}=="045e", TEST=="power/control", ATTR{power/control}="on"
+
+# Reverb G2 audio codec (Realtek, behind the headset's USB 2.0 hub)
+ACTION=="add", SUBSYSTEM=="usb", ATTR{idVendor}=="0bda", ATTR{idProduct}=="4c15", TEST=="power/control", ATTR{power/control}="on"

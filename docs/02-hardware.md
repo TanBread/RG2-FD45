@@ -11,26 +11,27 @@
 | Graphics topology | **Hybrid (Optimus-class): Intel iGPU + NVIDIA dGPU** |
 | Headset | HP Reverb G2 (rev TBD), DisplayPort + USB |
 
-## The hybrid-graphics problem (M0's central question)
+## The hybrid-graphics problem (M0's central question) — ANSWERED, pending physical confirm
 
-On this laptop the G2 must be rendered by the NVIDIA dGPU (Monado direct mode +
-DRM lease). The open question: **which GPU is the physical DP/USB-C port wired
-to?**
+On this laptop the G2 must be rendered by the NVIDIA dGPU (Monado direct mode + DRM
+lease). **User report (2026-11-27): the laptop has two USB-C ports plus HDMI; one USB-C
+port is full Thunderbolt-class (DP 1.4/1.5 full throughput) and is wired to the NVIDIA
+dGPU, not the Intel iGPU.** That matches the connector map: NVIDIA `card0` owns DP-3,
+which is the prime candidate for where the G2 lands.
 
-- Wired to NVIDIA → direct route, closest to the proven desktop rigs.
-- Wired to Intel iGPU → frames must traverse the iGPU; direct mode may be
-  impossible or fragile; may need PRIME offload + lease plumbing, or a
-  different port (USB-C dock / DP wired to dGPU).
+Consequence: the worst-case (lease plumbing through the iGPU) is off the table. The
+path is effectively identical to the proven desktop rigs. Remaining physical check:
+plug the G2 into the Thunderbolt port and confirm the connector that activates in
+`/sys/class/drm/` is `card0-DP-3`, then attempt a Monado direct-mode lease.
 
-Determination methods (M0):
-1. Plug the G2 in and compare `/sys/class/drm/card*-*/` connector appearance
-   across `card0` (likely Intel) vs `card1` (likely NVIDIA).
-2. `xrandr --listproviders` / `xrandr --verbose` with the headset attached.
-3. NVIDIA lease debug logs during a Monado direct-mode attempt.
+**Hardware chain is proven:** the G2 ran on this exact laptop during the WMR era
+(Windows, before Microsoft removed WMR). The headset, cable, and adapters are known
+good — every failure from here is software.
 
-Both proven community rigs (Wintch/reverb-g2, AshishKumar4/Project-VR) are
-desktop NVIDIA cards. **Nobody has published a G2 + hybrid-laptop + Fedora
-bring-up.** Whatever we learn here is a first-class contribution to document.
+⚠️ **Test-environment caveat:** the loaded NVIDIA driver (620.73.04) carries the user's
+own out-of-tree modifications (see Out-of-bounds hardware). When documenting results,
+note that driver behavior may differ from stock 620.x. The user plans to revert to
+stock eventually.
 
 ## HP Reverb G2 USB topology quirks (inherited knowledge)
 
