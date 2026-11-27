@@ -159,8 +159,9 @@ do_build() {
 
 	# Bounded parallelism: unbounded ninja on a 24-core CPU launched ~26 cc1plus at
 	# 1-1.6 GiB each -> 30+ GiB RAM, swap pegged at 100%, system freeze (2026-11-27).
-	# Override with NINJA_JOBS=<n>.
-	local jobs="${NINJA_JOBS:-8}"
+	# Memory budget: keep the build under ~16 GiB (user constraint) -> ~10 jobs at
+	# ~1.5 GiB worst case each. Override with NINJA_JOBS=<n>.
+	local jobs="${NINJA_JOBS:-10}"
 
 	hr "Basalt"
 	step "cmake basalt" cmake -S basalt -B basalt/build -GNinja -DCMAKE_BUILD_TYPE=RelWithDebInfo \
