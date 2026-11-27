@@ -157,15 +157,20 @@ do_build() {
 	local step
 	step() { local what="$1"; shift; "$@" || { echo "FAILED: $what" >&2; return 1; }; }
 
+	# Bounded parallelism: unbounded ninja on a 24-core CPU launched ~26 cc1plus at
+	# 1-1.6 GiB each -> 30+ GiB RAM, swap pegged at 100%, system freeze (2026-11-27).
+	# Override with NINJA_JOBS=<n>.
+	local jobs="${NINJA_JOBS:-8}"
+
 	hr "Basalt"
 	step "cmake basalt" cmake -S basalt -B basalt/build -GNinja -DCMAKE_BUILD_TYPE=RelWithDebInfo \
 		-DBASALT_INSTANTIATIONS_DOUBLE=OFF || return 1
-	step "ninja basalt" ninja -C basalt/build || return 1
+	step "ninja basalt" ninja -j "$jobs" -C basalt/build || return 1
 
 	hr "Monado"
 	step "cmake monado" cmake -S monado -B monado/build -GNinja -DCMAKE_BUILD_TYPE=RelWithDebInfo \
 		-DXRT_HAVE_BASALT=ON -DXRT_FEATURE_SERVICE=ON -DXRT_FEATURE_DEBUG_GUI=ON || return 1
-	step "ninja monado" ninja -C monado/build || return 1
+	step "ninja monado" ninja -j "$jobs" -C monado/build || return 1
 	echo "    XRT_FEATURE_DEBUG_GUI=ON: run monado-service with XRT_DEBUG_GUI=1 for a live"
 	echo "    compositor mirror + timing panels (needs SDL2-devel). Layout persists in"
 	echo "    ~/.config/monado/imgui.ini after the first run."
@@ -173,7 +178,7 @@ do_build() {
 	hr "hello_xr (360/VR180 player)"
 	step "cmake hello_xr" cmake -S OpenXR-SDK-Source -B OpenXR-SDK-Source/build -GNinja \
 		-DBUILD_TESTS=ON -DBUILD_API_LAYERS=OFF -DBUILD_CONFORMANCE_TESTS=OFF || return 1
-	step "ninja hello_xr" ninja -C OpenXR-SDK-Source/build hello_xr || return 1
+	step "ninja hello_xr" ninja -j "$jobs" -C OpenXR-SDK-Source/build hello_xr || return 1
 
 	hr "xrizer"
 	# shellcheck disable=SC1091
@@ -188,7 +193,7 @@ do_build() {
 	# xbuild (xrizer's own alias) lays out the runtime directory; extra args go to cargo.
 	# static-openxr: nothing on this system registers libopenxr_loader.so with ldconfig,
 	# so the dynamic loader lookup fails (upstream note docs/06, T063).
-	(cd xrizer && step "cargo xbuild xrizer" cargo xbuild --release --features static-openxr) || return 1
+	(cd xrizer && step "cargo xbuild xrizer" cargo xbuild --release -j "$jobs" --features static-openxr) || return 1
 	echo "    point openvrpaths.vrpath's runtime at $BASE/xrizer/target/release"
 
 	hr "Launcher scripts"
