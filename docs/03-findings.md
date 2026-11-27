@@ -133,3 +133,25 @@ confirm the cable verdict before buying.
 **Side finding:** the system hard-froze once (2026-11-27 ~01:17) during headset hotplug
 *while a full CPU compile load was running*; journal shows a UCSI error storm then input
 lag collapse then silence (no oops). Protocol now: hotplug the headset only at idle.
+(Revision: see F-006 — the freeze was very likely a swap-death spiral, with hotplug only
+as the trigger.)
+
+---
+
+## F-006 — Unbounded build parallelism is a loaded gun on this laptop
+**Date:** 2026-11-27 · **Status:** VERIFIED (physical — system monitor, twice)
+
+**Finding:** plain `ninja` on the Ultra 9 275HX (24 cores) launches ~26 parallel jobs.
+The Basalt/Pangolin/Monado C++ trees pull 1–1.6 GiB per `cc1plus` -> **30+ GiB of RAM
+demand on a 30.7 GiB machine**. Observed twice: (1) the 2026-11-27 01:17 "system crash"
+(full parallel build + headset hotplug -> input-lag storm -> hard freeze, no oops), and
+(2) the 09:18 morning state: RAM 100%, swap 100%, `kswapd0` thrashing, and even `btop`
+crashed for lack of memory.
+
+**Fix:** `scripts/bootstrap.sh` now bounds parallelism from a memory budget —
+`NINJA_JOBS` default 10 (~16 GiB constraint, ~1.5 GiB worst case per compiler). Verified:
+bounded run holds ~10–11 GiB build footprint, swap empty, load avg sane.
+
+**Rule:** on memory-tight laptops, never let a build tool choose its own parallelism.
+Cap it from a memory budget, not core count. And when a "hardware-looking" crash happens
+during a build, check `free -h` *before* blaming firmware.
