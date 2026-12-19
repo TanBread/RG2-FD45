@@ -30,7 +30,16 @@ it through the lenses — and a cold launch works 9 times out of 10.
 - [x] Vendor + validate the Monado/Basalt/xrizer/hello_xr patch series (2026-11-27:
       `bootstrap.sh sources` verified on a fresh Fedora 45 clone — 137/139 patches
       apply; the 2 skips are the documented F-001 pair, opt-in knobs, M2 material)
-- [ ] Build the stack (`bootstrap.sh build`) — deps step awaits user green light
+- [x] Build the stack (2026-11-27: Basalt + Monado + hello_xr + xrizer, zero errors,
+      bounded to the 16 GiB memory budget — see F-006)
+- [x] Pipeline smoke test (2026-11-27: `scripts/smoke-test.sh` green — hello_xr →
+      OpenXR loader → monado-service → Vulkan on the RTX 5070 Ti renders the equirect
+      test image for a timed session and exits clean. Tooling-level evidence only;
+      two workarounds documented in-script: IPC stdin-epoll gotcha, XCB target for
+      the Wayland queue-presentation bug)
+- [ ] First light in the headset — **blocked on the replacement G2 cable** (F-005:
+      DP path dead; cable condemned cross-machine). When it arrives: `jack-in.sh 3dof`
+      and physical verification per docs/01-verification.md
 - [ ] Basalt SLAM 6DoF head tracking (with `WMR_SLAM=0` 3DoF fallback)
 - [ ] Vulkan direct mode at 90 Hz on the RTX 5070 Ti
 - [ ] SteamVR titles via xrizer (or OpenXR-native titles directly)
